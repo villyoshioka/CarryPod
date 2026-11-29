@@ -1421,6 +1421,7 @@ class CP_Generator {
         }
 
         $this->generate_atproto_did();
+        $this->generate_tdmrep_json();
 
         if ( ! empty( $copied_dirs ) ) {
             $this->logger->add_log( 'アセットコピー完了: ' . implode( ', ', $copied_dirs ) );
@@ -3637,6 +3638,28 @@ JS;
             }
         } catch ( Exception $e ) {
             $this->logger->add_log( '.well-known/atproto-did 生成エラー: ' . $e->getMessage(), true );
+        }
+    }
+
+    /**
+     * Generate the .well-known/tdmrep.json file (Mati integration)
+     */
+    private function generate_tdmrep_json(): void {
+        $rules = CP_Settings::get_instance()->get_tdmrep_rules();
+        if ( empty( $rules ) ) {
+            return;
+        }
+
+        $well_known_dir = $this->temp_dir . '/.well-known';
+        if ( ! is_dir( $well_known_dir ) ) {
+            mkdir( $well_known_dir, 0755, true );
+        }
+
+        $json = wp_json_encode( $rules, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+        if ( $json === false || file_put_contents( $well_known_dir . '/tdmrep.json', $json . "\n" ) === false ) {
+            $this->logger->add_log( '.well-known/tdmrep.json の生成に失敗', true );
+        } else {
+            $this->logger->add_log( '.well-known/tdmrep.json を生成しました', false );
         }
     }
 

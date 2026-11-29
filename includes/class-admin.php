@@ -2050,8 +2050,10 @@ class CP_Admin {
             $mati_header_sets    = $cp_settings_manager->get_mati_header_sets();
             $mati_media_headers  = array_diff_key( $mati_header_sets['media'], $mati_header_sets['page'] );
             $has_bluesky_rule    = $this->has_mati_bluesky_did();
-            $media_rule_number   = $has_bluesky_rule ? 6 : 5;
-            $rule_count          = 4 + ( $has_bluesky_rule ? 1 : 0 ) + ( empty( $mati_media_headers ) ? 0 : 1 );
+            $has_tdmrep_rule     = ! empty( $cp_settings_manager->get_tdmrep_rules() );
+            $tdmrep_rule_number  = $has_bluesky_rule ? 6 : 5;
+            $media_rule_number   = $tdmrep_rule_number + ( $has_tdmrep_rule ? 1 : 0 );
+            $rule_count          = 4 + ( $has_bluesky_rule ? 1 : 0 ) + ( $has_tdmrep_rule ? 1 : 0 ) + ( empty( $mati_media_headers ) ? 0 : 1 );
             ?>
             <p>Cloudflareの管理画面で以下の<?php echo esc_html( (string) $rule_count ); ?>つのレスポンス ヘッダー変換ルールを設定してください。</p>
 
@@ -2128,6 +2130,21 @@ class CP_Admin {
                     <tr><td><code>Pragma</code></td><td><code>no-cache</code></td></tr>
                     <tr><td><code>Expires</code></td><td><code>0</code></td></tr>
                     <tr><td><code>Content-Disposition</code></td><td><code>inline</code></td></tr>
+                </tbody>
+            </table>
+            <?php endif; ?>
+
+            <?php if ( $has_tdmrep_rule ) : ?>
+            <h4>ルール<?php echo esc_html( (string) $tdmrep_rule_number ); ?>: TDMRep（AI学習の拒否表明）</h4>
+            <ul>
+                <li>条件: <strong>カスタムフィルタ式</strong></li>
+                <li>式: <code>http.request.uri.path eq "/.well-known/tdmrep.json"</code></li>
+                <li>操作: <strong>静的を追加</strong></li>
+            </ul>
+            <table class="cp-guide-headers-table">
+                <thead><tr><th>ヘッダー名</th><th>値</th></tr></thead>
+                <tbody>
+                    <tr><td><code>Content-Type</code></td><td><code>application/json; charset=utf-8</code></td></tr>
                 </tbody>
             </table>
             <?php endif; ?>

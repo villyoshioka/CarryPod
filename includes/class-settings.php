@@ -116,6 +116,41 @@ class CP_Settings {
     }
 
     /**
+     * Mati integration: rules for /.well-known/tdmrep.json (W3C TDMRep)
+     *
+     * Mirrors the TDMRep headers assembled by Mati 2.7.0 or later, so the file has the same scope:
+     * site-wide when they apply to pages, the uploads folder when they apply to media only.
+     *
+     * @return array<int, array<string, int|string>> Empty when the file should not be output
+     */
+    public function get_tdmrep_rules(): array {
+        if ( ! defined( 'MATI_VERSION' ) || ! version_compare( (string) MATI_VERSION, '2.7.0', '>=' ) ) {
+            return array();
+        }
+
+        $sets = $this->get_mati_header_sets();
+        if ( ( $sets['page']['tdm-reservation'] ?? '' ) === '1' ) {
+            $headers  = $sets['page'];
+            $location = '/';
+        } elseif ( ( $sets['media']['tdm-reservation'] ?? '' ) === '1' ) {
+            $headers  = $sets['media'];
+            $location = $this->get_static_uploads_path();
+        } else {
+            return array();
+        }
+
+        $rule = array(
+            'location'        => $location,
+            'tdm-reservation' => 1,
+        );
+        if ( isset( $headers['tdm-policy'] ) && str_starts_with( $headers['tdm-policy'], 'https://' ) ) {
+            $rule['tdm-policy'] = $headers['tdm-policy'];
+        }
+
+        return array( $rule );
+    }
+
+    /**
      * Link header (RFC 8288) pointing agents to the sitemap, llms.txt and RSS feed
      *
      * Part of the Agent Ready files, so '' when they are off. Only lists what is output.
