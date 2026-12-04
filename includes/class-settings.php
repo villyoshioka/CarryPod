@@ -153,7 +153,7 @@ class CP_Settings {
     /**
      * Link header (RFC 8288) pointing agents to the sitemap, llms.txt and RSS feed
      *
-     * Part of the Agent Ready files, so '' when they are off. Only lists what is output.
+     * Goes with llms.txt, so '' when it is off. Only lists what is output.
      */
     public function get_agent_link_header(): string {
         $settings = $this->get_settings();

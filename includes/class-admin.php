@@ -859,15 +859,15 @@ class CP_Admin {
                         <label>
                             <input type="checkbox" name="enable_robots_txt" value="1" <?php checked( $settings['enable_robots_txt'] ?? true ); ?>>
                             robots.txtを出力
-                            <?php echo $this->render_tooltip( '検索エンジンのクロール制御ファイルです。AI学習のクローラーはブロックし、AI検索は許可する設定で生成されます' ); ?>
+                            <?php echo $this->render_tooltip( '検索エンジンのクロール制御ファイルです。AI学習に使われるおそれのあるクローラーと、好ましくない動きをするクローラーはブロックし、それ以外は許可する設定で生成されます' ); ?>
                         </label>
                     </div>
 
                     <div class="nau-form-group">
                         <label>
                             <input type="checkbox" name="enable_llms_txt" value="1" <?php checked( $settings['enable_llms_txt'] ?? true ); ?>>
-                            Agent Ready対応ファイルを出力
-                            <?php echo $this->render_tooltip( 'AIが内容を正確に読み取れるよう、サイトの案内（llms.txt）と各ページの本文のテキスト版を出力します。AI学習への利用は禁止します。画像と、Matiで文字選択を禁止したページの本文は含みません' ); ?>
+                            llms.txtを出力
+                            <?php echo $this->render_tooltip( 'AI向けのサイト案内ファイルです。ページの一覧を載せ、検索や回答への利用は許可し、AI学習への利用は許可しない設定で出力されます' ); ?>
                         </label>
                     </div>
 
@@ -1576,7 +1576,7 @@ class CP_Admin {
             $log_text .= "    - 著者アーカイブ: " . ( ! empty( $settings['enable_author_archive'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "    - サイトマップ: " . ( ! empty( $settings['enable_sitemap'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "    - robots.txt: " . ( ! empty( $settings['enable_robots_txt'] ) ? '有効' : '無効' ) . "\n";
-            $log_text .= "    - Agent Ready対応ファイル: " . ( ! empty( $settings['enable_llms_txt'] ) ? '有効' : '無効' ) . "\n";
+            $log_text .= "    - llms.txt: " . ( ! empty( $settings['enable_llms_txt'] ) ? '有効' : '無効' ) . "\n";
             if ( defined( 'MATI_VERSION' ) && class_exists( 'Mati_Settings' ) ) {
                 $headers_enabled = ! empty( $settings['generate_mati_headers'] );
                 // Treat as disabled when only Cloudflare Workers is enabled and there is no other output destination
