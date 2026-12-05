@@ -2124,7 +2124,7 @@ class CP_Generator {
             $this->copy_directory_recursive( $this->temp_dir, $public_dir );
 
             $wrangler_toml = sprintf(
-                "name = %s\naccount_id = %s\ncompatibility_date = \"%s\"\nmain = \"worker.js\"\nsend_metrics = false\nworkers_dev = false\npreview_urls = false\n\n[assets]\ndirectory = \"./public\"\nbinding = \"ASSETS\"\nnot_found_handling = \"404-page\"\n",
+                "name = %s\naccount_id = %s\ncompatibility_date = \"%s\"\nmain = \"worker.js\"\nsend_metrics = false\nworkers_dev = false\npreview_urls = false\n\n[assets]\ndirectory = \"./public\"\nbinding = \"ASSETS\"\n",
                 '"' . addcslashes( $this->settings['cloudflare_script_name'], '"\\' ) . '"',
                 '"' . addcslashes( $this->settings['cloudflare_account_id'], '"\\' ) . '"',
                 date( 'Y-m-d' )
@@ -2143,6 +2143,17 @@ export default {
             return new Response('Service configuration error.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
         }
         const response = await env.ASSETS.fetch(request);
+        // Feeds are exported as <dir>/index.xml, which static assets do not resolve for /<dir>/ or /<dir>
+        if (response.status === 404 && (request.method === 'GET' || request.method === 'HEAD')) {
+            const feedUrl = new URL(request.url);
+            if (!feedUrl.pathname.split('/').pop().includes('.')) {
+                feedUrl.pathname = feedUrl.pathname.replace(/\/?$/, '/index.xml');
+                const feedResponse = await env.ASSETS.fetch(new Request(feedUrl, request));
+                if (feedResponse.status === 200) {
+                    return feedResponse;
+                }
+            }
+        }
         if (response.status === 404) {
             try {
                 const url = new URL(request.url);
@@ -2320,6 +2331,12 @@ JS;
             $file_digests[ $relative_path ] = sha1_file( $file_path );
         }
 
+        // Sent to Netlify only; the export directory is shared with the other destinations
+        $redirects_content = $this->build_netlify_redirects( $real_dir, array_keys( $file_digests ) );
+        if ( $redirects_content !== null ) {
+            $file_digests['_redirects'] = sha1( $redirects_content );
+        }
+
         $token = $this->settings['netlify_api_token'] ?? '';
         if ( empty( $token ) ) {
             $this->logger->add_log( 'Netlify: APIトークンが設定されていません', true );
@@ -2365,15 +2382,14 @@ JS;
         $uploaded = 0;
         $total_required = count( $required_files );
 
-        foreach ( $file_paths as $file_path ) {
-            $relative_path = str_replace( trailingslashit( $real_dir ), '', $file_path );
-            $file_hash = sha1_file( $file_path );
-
+        foreach ( $file_digests as $relative_path => $file_hash ) {
             if ( ! in_array( $file_hash, $required_files, true ) ) {
                 continue;
             }
 
-            $file_content = file_get_contents( $file_path );
+            $file_content = ( $relative_path === '_redirects' && $redirects_content !== null )
+                ? $redirects_content
+                : file_get_contents( trailingslashit( $real_dir ) . $relative_path );
 
             $content_type = $this->get_content_type( $relative_path );
 
@@ -2414,6 +2430,44 @@ JS;
         }
 
         $this->logger->add_log( 'Netlify出力完了: ' . $this->settings['netlify_site_id'] );
+    }
+
+    /**
+     * Build _redirects so that feed URLs (/feed/, /feed) serve the exported <dir>/index.xml on Netlify
+     *
+     * Rules are appended after the user's own _redirects (if any), so the user's rules take precedence.
+     *
+     * @param string   $real_dir       Export directory
+     * @param string[] $relative_paths Paths of the files to deploy, relative to $real_dir
+     * @return string|null Full _redirects content, or null when there is no feed to rewrite
+     */
+    private function build_netlify_redirects( string $real_dir, array $relative_paths ): ?string {
+        $rules = '';
+        foreach ( $relative_paths as $relative_path ) {
+            $relative_path = str_replace( '\\', '/', $relative_path );
+            if ( ! str_ends_with( $relative_path, '/index.xml' ) ) {
+                continue;
+            }
+            $dir = substr( $relative_path, 0, -strlen( '/index.xml' ) );
+            // Whitespace would break the line format, and ":" / "*" are placeholders in Netlify rules
+            if ( preg_match( '/[\s:*\x00-\x1F\x7F]/', $dir ) ) {
+                continue;
+            }
+            $rules .= "/{$dir}/ /{$dir}/index.xml 200\n";
+            $rules .= "/{$dir} /{$dir}/index.xml 200\n";
+        }
+
+        if ( $rules === '' ) {
+            return null;
+        }
+
+        $existing_path = trailingslashit( $real_dir ) . '_redirects';
+        $existing = is_file( $existing_path ) ? (string) file_get_contents( $existing_path ) : '';
+        if ( $existing !== '' && ! str_ends_with( $existing, "\n" ) ) {
+            $existing .= "\n";
+        }
+
+        return $existing . $rules;
     }
 
     /**

@@ -306,6 +306,18 @@ export default {
 
         const response = await env.ASSETS.fetch(request);
 
+        // Feeds are exported as <dir>/index.xml, which static assets do not resolve for /<dir>/ or /<dir>
+        if (response.status === 404 && (request.method === 'GET' || request.method === 'HEAD')) {
+            const feedUrl = new URL(request.url);
+            if (!feedUrl.pathname.split('/').pop().includes('.')) {
+                feedUrl.pathname = feedUrl.pathname.replace(/\/?$/, '/index.xml');
+                const feedResponse = await env.ASSETS.fetch(new Request(feedUrl, request));
+                if (feedResponse.status === 200) {
+                    return feedResponse;
+                }
+            }
+        }
+
         if (response.status === 404) {
             try {
                 const url = new URL(request.url);
