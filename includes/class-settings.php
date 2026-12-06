@@ -359,6 +359,7 @@ class CP_Settings {
             'timeout' => 300,
             'minify_html' => false,
             'minify_css' => false,
+            'require_javascript' => false,
             'auto_generate' => false,
             'commit_message' => '',
         );
@@ -974,6 +975,7 @@ class CP_Settings {
             'timeout' => 300,
             'minify_html' => false,
             'minify_css' => false,
+            'require_javascript' => false,
             'auto_generate' => false,
             'commit_message' => '',
         );
@@ -1004,7 +1006,7 @@ class CP_Settings {
             'enable_tag_archive', 'enable_date_archive', 'enable_author_archive', 'enable_post_format_archive',
             'enable_sitemap', 'enable_robots_txt', 'enable_llms_txt',
             'generate_mati_headers', 'enable_rss',
-            'timeout', 'minify_html', 'minify_css', 'auto_generate',
+            'timeout', 'minify_html', 'minify_css', 'require_javascript', 'auto_generate',
             'commit_message',
         );
 
@@ -1087,7 +1089,7 @@ class CP_Settings {
             'enable_tag_archive', 'enable_date_archive', 'enable_author_archive',
             'enable_post_format_archive', 'enable_sitemap', 'enable_robots_txt', 'enable_llms_txt', 'enable_rss',
             'generate_mati_headers',
-            'minify_html', 'minify_css',
+            'minify_html', 'minify_css', 'require_javascript',
         );
 
         $sanitized = array();

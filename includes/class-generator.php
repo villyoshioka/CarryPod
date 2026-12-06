@@ -51,7 +51,7 @@ class CP_Generator {
 
     /**
      * AI training crawlers (blocked). Bots documented as training crawlers, plus Timpi and xAI crawlers
-     * (no official documentation; blocked by decision). AI search and user-initiated retrieval stay allowed under User-agent: *
+     * (no official documentation; blocked by decision)
      */
     private const array AI_TRAINING_BOTS = array(
         'GPTBot', 'ClaudeBot', 'Google-Extended', 'CCBot', 'meta-externalagent', 'Bytespider', 'Applebot-Extended', 'Amazonbot',
@@ -60,6 +60,16 @@ class CP_Generator {
 
     /** SEO research crawlers (blocked): no benefit to the site, only load */
     private const array SEO_TOOL_BOTS = array( 'AhrefsBot', 'SemrushBot', 'MJ12bot' );
+
+    /**
+     * Other crawlers blocked by decision (kept in step with the Nautilus Cloudflare WAF rule):
+     * badly behaved bots, archivers and some search / user-initiated fetchers. Meta's Muse is WAF-only (no published user agent)
+     */
+    private const array OTHER_BLOCKED_BOTS = array(
+        'Anchor Browser', 'archive.org_bot', 'Arquivo-web-crawler', 'Epochal-Search', 'Epochal-User', 'FacebookBot',
+        'GrokAgent', 'meta-externalfetcher', 'Novellum', 'Perplexity-User', 'PerplexityBot', 'PetalBot', 'ProRataInc',
+        'Terracotta', 'TikTokSpider',
+    );
 
     private CP_Logger $logger;
     private array $settings;
@@ -181,27 +191,7 @@ class CP_Generator {
                         }
 
                         if ( $result['status_code'] == 200 && ! empty( $result['content'] ) ) {
-                            $html = $result['content'];
-
-                            $is_xml = ( str_contains( $url, '/feed' ) ||
-                                       str_contains( $url, '/rss' ) ||
-                                       str_contains( $url, '/atom' ) ||
-                                       str_contains( $url, '.xml' ) ||
-                                       str_starts_with( $html, '<?xml' ) );
-
-                            if ( ! $is_xml ) {
-                                if ( $this->settings['url_mode'] === 'absolute' ) {
-                                    $html = $this->convert_to_absolute_urls( $html );
-                                } else {
-                                    $html = $this->convert_to_relative_urls( $html );
-                                }
-
-                                $html = $this->replace_custom_folder_names( $html );
-                                $html = $this->sanitize_static_html( $html );
-                                $html = $this->remove_archive_links( $html );
-                            } else {
-                                $html = $this->convert_xml_to_absolute_urls( $html );
-                            }
+                            $html = $this->process_page_content( $url, $result['content'] );
 
                             $path = $this->url_to_path( $url );
                             $file_path = $this->temp_dir . '/' . $path;
@@ -308,6 +298,16 @@ class CP_Generator {
 
             // All outputs read temp_dir, so re-check everything here at once before sending
             $this->remove_blocked_files();
+
+            // Last step before output: asset collection, llms.txt and the sitemap read the plain body
+            if ( ! empty( $this->settings['require_javascript'] ) ) {
+                foreach ( $this->get_all_html_files( $this->temp_dir ) as $html_file ) {
+                    $html = file_get_contents( $html_file );
+                    if ( $html !== false ) {
+                        file_put_contents( $html_file, $this->require_javascript( $html ) );
+                    }
+                }
+            }
 
             // Output processing (90-100%)
             $output_count = 0;
@@ -906,45 +906,25 @@ class CP_Generator {
         $original_size = strlen( $html );
         $this->logger->debug( "取得: {$url} - " . number_format( $original_size ) . " bytes" );
 
-        $is_xml = ( str_contains( $url, '/feed' ) ||
-                   str_contains( $url, '/rss' ) ||
-                   str_contains( $url, '/atom' ) ||
-                   str_contains( $url, '.xml' ) ||
-                   str_starts_with( $html, '<?xml' ) );
+        $is_xml = $this->is_xml_page( $url, $html );
 
-        if ( ! $is_xml ) {
-            if ( $this->settings['url_mode'] === 'absolute' ) {
-                $html = $this->convert_to_absolute_urls( $html );
-            } else {
-                $html = $this->convert_to_relative_urls( $html );
-            }
-
-            $html = $this->replace_custom_folder_names( $html );
-            $html = $this->sanitize_static_html( $html );
-            $html = $this->remove_archive_links( $html );
-
-            $processed_size = strlen( $html );
-            if ( $processed_size < $original_size * 0.1 ) {
-                $this->logger->add_log(
-                    "警告: HTMLサイズが大幅に減少: {$url} - " .
-                    number_format( $original_size ) . " → " .
-                    number_format( $processed_size ) . " バイト",
-                    true
-                );
-            }
-
-            if ( ! str_contains( $html, '</html>' ) || ! str_contains( $html, '<body' ) ) {
-                $this->logger->add_log( "警告: 不完全なHTML構造: {$url}", true );
-            }
-
-        } else {
+        if ( $is_xml ) {
             $this->logger->debug( "XMLファイル取得: {$url}" );
-            $html = $this->convert_xml_to_absolute_urls( $html );
+        } elseif ( ! str_contains( $html, '</html>' ) || ! str_contains( $html, '<body' ) ) {
+            $this->logger->add_log( "警告: 不完全なHTML構造: {$url}", true );
         }
 
-        $html = $this->minify_html( $html );
+        $html = $this->process_page_content( $url, $html );
 
-        $html = $this->minify_inline_css( $html );
+        $processed_size = strlen( $html );
+        if ( ! $is_xml && $processed_size < $original_size * 0.1 ) {
+            $this->logger->add_log(
+                "警告: HTMLサイズが大幅に減少: {$url} - " .
+                number_format( $original_size ) . " → " .
+                number_format( $processed_size ) . " バイト",
+                true
+            );
+        }
 
         $path = $this->url_to_path( $url );
         $file_path = $this->temp_dir . '/' . $path;
@@ -962,6 +942,67 @@ class CP_Generator {
         );
 
         return array( 'path' => $path, 'content' => $html );
+    }
+
+    private function is_xml_page( string $url, string $content ): bool {
+        return str_contains( $url, '/feed' ) ||
+               str_contains( $url, '/rss' ) ||
+               str_contains( $url, '/atom' ) ||
+               str_contains( $url, '.xml' ) ||
+               str_starts_with( $content, '<?xml' );
+    }
+
+    /**
+     * Transform fetched page content for static output (shared by parallel and sequential crawling)
+     */
+    private function process_page_content( string $url, string $html ): string {
+        $is_xml = $this->is_xml_page( $url, $html );
+
+        if ( $is_xml ) {
+            $html = $this->convert_xml_to_absolute_urls( $html );
+        } else {
+            if ( $this->settings['url_mode'] === 'absolute' ) {
+                $html = $this->convert_to_absolute_urls( $html );
+            } else {
+                $html = $this->convert_to_relative_urls( $html );
+            }
+
+            $html = $this->replace_custom_folder_names( $html );
+            $html = $this->sanitize_static_html( $html );
+            $html = $this->remove_archive_links( $html );
+        }
+
+        $html = $this->minify_html( $html );
+        $html = $this->minify_inline_css( $html );
+
+        return $html;
+    }
+
+    /**
+     * Move the <body> contents into a Base64 payload that an inline script writes back while parsing
+     *
+     * Bots that read raw HTML without running JavaScript see only the <noscript> notice; <head> is left untouched.
+     */
+    private function require_javascript( string $html ): string {
+        if ( ! preg_match( '/<body\b[^>]*>/i', $html, $matches, PREG_OFFSET_CAPTURE ) ) {
+            return $html;
+        }
+
+        $start = $matches[0][1] + strlen( $matches[0][0] );
+        $end = strripos( $html, '</body>' );
+        if ( $end === false || $end < $start ) {
+            return $html;
+        }
+
+        $payload = base64_encode( substr( $html, $start, $end - $start ) );
+
+        // ponytail: document.write keeps parser-inserted scripts, defer and DOMContentLoaded working as usual;
+        // Chrome may block cross-origin sync scripts written this way on 2G connections.
+        // data-cfasync="false" keeps Cloudflare Rocket Loader from deferring it (a late document.write would wipe the page)
+        $restore = '<script data-cfasync="false">document.write(new TextDecoder().decode(Uint8Array.from(atob("' . $payload . '"),c=>c.charCodeAt(0))))</script>'
+            . '<noscript><p>このページを表示するにはJavaScriptを有効にしてください。 / Please enable JavaScript to view this page.</p></noscript>';
+
+        return substr( $html, 0, $start ) . $restore . substr( $html, $end );
     }
 
     private function url_to_path( string $url ): string {
@@ -3175,7 +3216,7 @@ JS;
     private function build_crawler_access_rules(): string {
         // Allow everyone by default and block named crawlers; bots that ignore robots.txt are left to the CDN (e.g. Cloudflare)
         $rules = '';
-        foreach ( array_merge( self::AI_TRAINING_BOTS, self::SEO_TOOL_BOTS ) as $bot ) {
+        foreach ( array_merge( self::AI_TRAINING_BOTS, self::SEO_TOOL_BOTS, self::OTHER_BLOCKED_BOTS ) as $bot ) {
             $rules .= "User-agent: {$bot}\nDisallow: /\n\n";
         }
 

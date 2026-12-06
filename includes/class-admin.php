@@ -993,6 +993,14 @@ class CP_Admin {
                         </label>
                     </div>
 
+                    <div class="nau-form-group">
+                        <label>
+                            <input type="checkbox" name="require_javascript" value="1" <?php checked( ! empty( $settings['require_javascript'] ) ); ?>>
+                            JavaScriptを必須にする
+                            <?php echo $this->render_tooltip( '本文をJavaScriptで表示し、AIなどのボットに読まれにくくします（完全には防げません）。JavaScriptが無効だと本文は表示されません。RSSの全文を出さない場合は、表示設定でフィードを抜粋にしてください' ); ?>
+                        </label>
+                    </div>
+
 
                         </div><!-- .nau-accordion-content -->
                     </div><!-- .nau-accordion-section -->
@@ -1244,6 +1252,7 @@ class CP_Admin {
             'enable_rss' => 'boolean',
             'minify_html' => 'boolean',
             'minify_css' => 'boolean',
+            'require_javascript' => 'boolean',
             'cloudflare_enabled' => 'boolean',
             'cloudflare_use_wrangler' => 'boolean_select',
             'gitlab_enabled' => 'boolean',
@@ -1570,6 +1579,7 @@ class CP_Admin {
             $log_text .= "  - キャッシュサイズ: " . $cache_stats['size_formatted'] . "\n";
             $log_text .= "  - HTML圧縮: " . ( ! empty( $settings['minify_html'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "  - インラインCSS圧縮: " . ( ! empty( $settings['minify_css'] ) ? '有効' : '無効' ) . "\n";
+            $log_text .= "  - JavaScript必須: " . ( ! empty( $settings['require_javascript'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "  - 出力対象:\n";
             $log_text .= "    - タグアーカイブ: " . ( ! empty( $settings['enable_tag_archive'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "    - 日付アーカイブ: " . ( ! empty( $settings['enable_date_archive'] ) ? '有効' : '無効' ) . "\n";
