@@ -147,6 +147,27 @@ jQuery(document).ready(function($) {
         updateExecuteButton();
     });
 
+    $('#cp-require-javascript').on('change', function() {
+        $('#cp-require-javascript-settings')[$(this).is(':checked') ? 'slideDown' : 'slideUp'](motionDurationLong);
+    });
+
+    $('#cp-enable-random-redirect').on('change', function() {
+        $('#cp-random-settings')[$(this).is(':checked') ? 'slideDown' : 'slideUp'](motionDurationLong);
+    });
+
+    // "All" and individual categories are mutually exclusive
+    $('.cp-random-category-all').on('change', function() {
+        if ($(this).is(':checked')) {
+            $('.cp-random-category').prop('checked', false);
+        }
+    });
+
+    $('.cp-random-category').on('change', function() {
+        if ($(this).is(':checked')) {
+            $('.cp-random-category-all').prop('checked', false);
+        }
+    });
+
     $('input[name="auto_generate"]').on('change', function() {
         updateExecuteButton();
     });

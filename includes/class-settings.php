@@ -360,6 +360,9 @@ class CP_Settings {
             'minify_html' => false,
             'minify_css' => false,
             'require_javascript' => false,
+            'require_javascript_message' => '',
+            'enable_random_redirect' => false,
+            'random_categories' => array(),
             'auto_generate' => false,
             'commit_message' => '',
         );
@@ -700,6 +703,10 @@ class CP_Settings {
             }
         }
 
+        if ( ! empty( $settings['enable_random_redirect'] ) && empty( $settings['random_categories'] ) ) {
+            $errors[] = 'ランダム表示（/random/）の対象カテゴリを1つ以上選択してください。';
+        }
+
         if ( ! empty( $errors ) ) {
             $wp_error = new WP_Error( 'validation_errors', $errors[0] );
             for ( $i = 1, $count = count( $errors ); $i < $count; $i++ ) {
@@ -709,6 +716,34 @@ class CP_Settings {
         }
 
         return true;
+    }
+
+    /**
+     * Keep only existing category IDs, or array( 'all' ) when "all categories" is selected
+     */
+    public static function sanitize_random_categories( mixed $value ): array {
+        if ( ! is_array( $value ) ) {
+            return array();
+        }
+
+        if ( in_array( 'all', $value, true ) ) {
+            return array( 'all' );
+        }
+
+        $ids = array_filter( array_map( 'absint', array_filter( $value, 'is_scalar' ) ) );
+        if ( empty( $ids ) ) {
+            return array();
+        }
+
+        // An empty include would match every category, so it is checked above
+        $existing = get_terms( array(
+            'taxonomy'   => 'category',
+            'hide_empty' => false,
+            'fields'     => 'ids',
+            'include'    => $ids,
+        ) );
+
+        return is_wp_error( $existing ) ? array() : array_values( array_map( 'intval', $existing ) );
     }
 
     /** AES-256-GCM encryption. Format: v2:base64(iv + tag + encrypted) */
@@ -976,6 +1011,9 @@ class CP_Settings {
             'minify_html' => false,
             'minify_css' => false,
             'require_javascript' => false,
+            'require_javascript_message' => '',
+            'enable_random_redirect' => false,
+            'random_categories' => array(),
             'auto_generate' => false,
             'commit_message' => '',
         );
@@ -1006,7 +1044,8 @@ class CP_Settings {
             'enable_tag_archive', 'enable_date_archive', 'enable_author_archive', 'enable_post_format_archive',
             'enable_sitemap', 'enable_robots_txt', 'enable_llms_txt',
             'generate_mati_headers', 'enable_rss',
-            'timeout', 'minify_html', 'minify_css', 'require_javascript', 'auto_generate',
+            'timeout', 'minify_html', 'minify_css', 'require_javascript', 'require_javascript_message',
+            'enable_random_redirect', 'random_categories', 'auto_generate',
             'commit_message',
         );
 
@@ -1089,7 +1128,8 @@ class CP_Settings {
             'enable_tag_archive', 'enable_date_archive', 'enable_author_archive',
             'enable_post_format_archive', 'enable_sitemap', 'enable_robots_txt', 'enable_llms_txt', 'enable_rss',
             'generate_mati_headers',
-            'minify_html', 'minify_css', 'require_javascript',
+            'minify_html', 'minify_css', 'require_javascript', 'require_javascript_message',
+            'enable_random_redirect',
         );
 
         $sanitized = array();
@@ -1113,7 +1153,11 @@ class CP_Settings {
             }
         }
 
-        $textarea_keys = array( 'exclude_patterns' );
+        if ( isset( $imported['random_categories'] ) ) {
+            $sanitized['random_categories'] = self::sanitize_random_categories( $imported['random_categories'] );
+        }
+
+        $textarea_keys = array( 'exclude_patterns', 'require_javascript_message' );
         foreach ( $textarea_keys as $key ) {
             if ( isset( $imported[ $key ] ) ) {
                 $sanitized[ $key ] = sanitize_textarea_field( $imported[ $key ] );

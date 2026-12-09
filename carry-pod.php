@@ -1,10 +1,10 @@
 <?php
 /**
  * Plugin Name: Carry Pod
- * Version: 3.10.0
+ * Version: 3.11.0
  * Description: WordPressサイトを静的化してデプロイするプラグイン
  * Requires at least: 7.0
- * Tested up to: 7.1
+ * Tested up to: 7.2
  * Requires PHP: 8.5.12
  * Author: Vill Yoshioka
  * License: GPLv3
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'CP_VERSION', '3.10.0' );
+define( 'CP_VERSION', '3.11.0' );
 define( 'CP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'CP_PLUGIN_FILE', __FILE__ );

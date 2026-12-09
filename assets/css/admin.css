@@ -1030,3 +1030,12 @@ body.toplevel_page_carry-pod .nau-admin-wrap {
 .cp-base-url-field {
     padding-top: 0 !important;
 }
+
+/* Give each random-category switch its own breathing room */
+#cp-random-settings .nau-form-group > label {
+    margin-bottom: 14px;
+}
+
+#cp-random-settings .nau-form-group > label:last-child {
+    margin-bottom: 0;
+}

@@ -309,6 +309,11 @@ class CP_Generator {
                 }
             }
 
+            // After the require_javascript pass: this page is script-only and must not be wrapped
+            if ( ! empty( $this->settings['enable_random_redirect'] ) ) {
+                $this->generate_random_page();
+            }
+
             // Output processing (90-100%)
             $output_count = 0;
             if ( ! empty( $this->settings['local_enabled'] ) ) {
@@ -1000,9 +1005,81 @@ class CP_Generator {
         // Chrome may block cross-origin sync scripts written this way on 2G connections.
         // data-cfasync="false" keeps Cloudflare Rocket Loader from deferring it (a late document.write would wipe the page)
         $restore = '<script data-cfasync="false">document.write(new TextDecoder().decode(Uint8Array.from(atob("' . $payload . '"),c=>c.charCodeAt(0))))</script>'
-            . '<noscript><p>このページを表示するにはJavaScriptを有効にしてください。 / Please enable JavaScript to view this page.</p></noscript>';
+            . $this->get_noscript_markup();
 
         return substr( $html, 0, $start ) . $restore . substr( $html, $end );
+    }
+
+    private function get_noscript_markup(): string {
+        $message = trim( (string) ( $this->settings['require_javascript_message'] ?? '' ) );
+        if ( $message === '' ) {
+            $message = 'このページを表示するにはJavaScriptを有効にしてください。 / Please enable JavaScript to view this page.';
+        }
+
+        return '<noscript><p style="text-align:center;margin:3em 1em">' . nl2br( esc_html( $message ) ) . '</p></noscript>';
+    }
+
+    /**
+     * Write /random/index.html, which sends the visitor to one of the exported posts in the selected categories
+     *
+     * Like WordPress's own /random/, only published posts without a password are candidates.
+     * Targets are fixed at export time and never read from the request, so the page cannot redirect elsewhere.
+     */
+    private function generate_random_page(): void {
+        $page_file = $this->temp_dir . '/' . $this->url_to_path( home_url( '/random/' ) );
+        if ( file_exists( $page_file ) ) {
+            $this->logger->add_log( '/random/ に既存のページがあるため、ランダム表示のページは作成しませんでした' );
+            return;
+        }
+
+        $categories = (array) ( $this->settings['random_categories'] ?? array() );
+        $post_ids = array();
+        if ( ! empty( $categories ) ) {
+            $args = array(
+                'post_type'        => 'post',
+                'post_status'      => 'publish',
+                'has_password'     => false,
+                'numberposts'      => -1,
+                'fields'           => 'ids',
+                'suppress_filters' => true,
+            );
+            if ( ! in_array( 'all', $categories, true ) ) {
+                $args['category__in'] = array_map( 'absint', $categories );
+            }
+            $post_ids = get_posts( $args );
+        }
+
+        $prefix = $this->settings['url_mode'] === 'absolute'
+            ? ( ! empty( $this->settings['base_url'] ) ? untrailingslashit( $this->settings['base_url'] ) : untrailingslashit( get_site_url() ) )
+            : '';
+        $home_url = trailingslashit( home_url() );
+
+        // Excluded or failed pages are not in temp_dir, so they are never offered
+        $targets = array();
+        foreach ( $post_ids as $post_id ) {
+            $permalink = get_permalink( $post_id );
+            if ( ! $permalink || ! str_starts_with( $permalink, $home_url ) || ! file_exists( $this->temp_dir . '/' . $this->url_to_path( $permalink ) ) ) {
+                continue;
+            }
+            $targets[] = $prefix . '/' . substr( $permalink, strlen( $home_url ) );
+        }
+
+        if ( empty( $targets ) ) {
+            $this->logger->add_log( 'ランダム表示の対象になる投稿がないため、/random/ はトップページへ移動します' );
+            $targets[] = $prefix . '/';
+        } else {
+            $this->logger->add_log( 'ランダム表示のページを作成しました（対象: ' . count( $targets ) . '件）' );
+        }
+
+        $site_name = get_bloginfo( 'name' );
+        $html = '<!DOCTYPE html><html lang="' . esc_attr( get_bloginfo( 'language' ) ) . '"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex, follow"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<title>' . esc_html( $site_name ) . '</title>'
+            . '<script>var u=' . wp_json_encode( $targets, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';location.replace(u[Math.floor(Math.random()*u.length)])</script>'
+            . '</head><body>' . $this->get_noscript_markup() . '</body></html>';
+
+        wp_mkdir_p( dirname( $page_file ) );
+        file_put_contents( $page_file, $html );
     }
 
     private function url_to_path( string $url ): string {

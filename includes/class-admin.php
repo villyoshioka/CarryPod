@@ -995,10 +995,45 @@ class CP_Admin {
 
                     <div class="nau-form-group">
                         <label>
-                            <input type="checkbox" name="require_javascript" value="1" <?php checked( ! empty( $settings['require_javascript'] ) ); ?>>
+                            <input type="checkbox" id="cp-require-javascript" name="require_javascript" value="1" <?php checked( ! empty( $settings['require_javascript'] ) ); ?>>
                             JavaScriptを必須にする
                             <?php echo $this->render_tooltip( '本文をJavaScriptで表示し、AIなどのボットに読まれにくくします（完全には防げません）。JavaScriptが無効だと本文は表示されません。RSSの全文を出さない場合は、表示設定でフィードを抜粋にしてください' ); ?>
                         </label>
+                    </div>
+
+                    <div id="cp-require-javascript-settings" class="nau-subsection" <?php echo empty( $settings['require_javascript'] ) ? 'style="display:none;"' : ''; ?>>
+                        <div class="nau-form-group">
+                            <label for="cp-require-javascript-message">
+                                JavaScriptが無効なときのメッセージ
+                                <?php echo $this->render_tooltip( '空欄の場合は「このページを表示するにはJavaScriptを有効にしてください。 / Please enable JavaScript to view this page.」を表示します' ); ?>
+                            </label>
+                            <textarea id="cp-require-javascript-message" name="require_javascript_message" class="large-text" rows="4"><?php echo esc_textarea( $settings['require_javascript_message'] ?? '' ); ?></textarea>
+                        </div>
+                    </div>
+
+                    <div class="nau-form-group">
+                        <label>
+                            <input type="checkbox" id="cp-enable-random-redirect" name="enable_random_redirect" value="1" <?php checked( ! empty( $settings['enable_random_redirect'] ) ); ?>>
+                            ランダム表示（/random/）を有効にする
+                            <?php echo $this->render_tooltip( '/random/ を開くと、選んだカテゴリの投稿のどれかへ移動します。JavaScriptが無効だと動作しません' ); ?>
+                        </label>
+                    </div>
+
+                    <div id="cp-random-settings" class="nau-subsection" <?php echo empty( $settings['enable_random_redirect'] ) ? 'style="display:none;"' : ''; ?>>
+                        <div class="nau-form-group">
+                            <label>対象カテゴリ <span class="required">*</span></label>
+                            <?php $random_categories = (array) ( $settings['random_categories'] ?? array() ); ?>
+                            <label>
+                                <input type="checkbox" class="cp-random-category-all" name="random_categories[]" value="all" <?php checked( in_array( 'all', $random_categories, true ) ); ?>>
+                                すべて
+                            </label>
+                            <?php foreach ( get_categories( array( 'hide_empty' => false ) ) as $category ) : ?>
+                                <label>
+                                    <input type="checkbox" class="cp-random-category" name="random_categories[]" value="<?php echo esc_attr( $category->term_id ); ?>" <?php checked( in_array( (int) $category->term_id, $random_categories, true ) ); ?>>
+                                    <?php echo esc_html( $category->name ); ?>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
                     </div>
 
 
@@ -1253,6 +1288,8 @@ class CP_Admin {
             'minify_html' => 'boolean',
             'minify_css' => 'boolean',
             'require_javascript' => 'boolean',
+            'require_javascript_message' => 'textarea',
+            'enable_random_redirect' => 'boolean',
             'cloudflare_enabled' => 'boolean',
             'cloudflare_use_wrangler' => 'boolean_select',
             'gitlab_enabled' => 'boolean',
@@ -1326,6 +1363,9 @@ class CP_Admin {
                 $settings[ $field ] = isset( $_POST[ $field ] ) ? intval( $_POST[ $field ] ) : 0;
             }
         }
+
+        // Kept while switched off, so the previous choice comes back when switched on again
+        $settings['random_categories'] = CP_Settings::sanitize_random_categories( wp_unslash( $_POST['random_categories'] ?? array() ) );
 
         if ( ! in_array( $settings['zip_mode'] ?? '', array( 'download', 'local' ), true ) ) {
             $settings['zip_mode'] = 'download';
@@ -1580,6 +1620,7 @@ class CP_Admin {
             $log_text .= "  - HTML圧縮: " . ( ! empty( $settings['minify_html'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "  - インラインCSS圧縮: " . ( ! empty( $settings['minify_css'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "  - JavaScript必須: " . ( ! empty( $settings['require_javascript'] ) ? '有効' : '無効' ) . "\n";
+            $log_text .= "  - ランダム表示: " . ( ! empty( $settings['enable_random_redirect'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "  - 出力対象:\n";
             $log_text .= "    - タグアーカイブ: " . ( ! empty( $settings['enable_tag_archive'] ) ? '有効' : '無効' ) . "\n";
             $log_text .= "    - 日付アーカイブ: " . ( ! empty( $settings['enable_date_archive'] ) ? '有効' : '無効' ) . "\n";
