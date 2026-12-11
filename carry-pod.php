@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Carry Pod
- * Version: 3.12.0
+ * Version: 3.12.1
  * Description: WordPressサイトを静的化してデプロイするプラグイン
  * Requires at least: 7.0
  * Tested up to: 7.2
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'CP_VERSION', '3.12.0' );
+define( 'CP_VERSION', '3.12.1' );
 define( 'CP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'CP_PLUGIN_FILE', __FILE__ );
@@ -69,6 +69,21 @@ class Carry_Pod {
 
         new CP_Updater();
         add_action( 'action_scheduler_init', array( $this, 'init_action_scheduler_hooks' ) );
+        // Registered outside is_admin() so the link also appears in the toolbar on the front end
+        add_action( 'admin_bar_menu', array( $this, 'add_admin_bar_link' ), 80 );
+    }
+
+    /** Toolbar link to the generation screen, for users who can run it */
+    public function add_admin_bar_link( WP_Admin_Bar $admin_bar ): void {
+        if ( ! current_user_can( 'cp_execute' ) ) {
+            return;
+        }
+
+        $admin_bar->add_node( array(
+            'id'    => 'carry-pod',
+            'title' => 'CarryPod',
+            'href'  => admin_url( 'admin.php?page=carry-pod' ),
+        ) );
     }
 
     public function init_action_scheduler_hooks(): void {
