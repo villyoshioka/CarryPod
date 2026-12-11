@@ -174,13 +174,13 @@ jQuery(document).ready(function($) {
 
     function updateCfGuide(noTransition) {
         var cfEnabled = $('#cp-cloudflare-enabled').is(':checked');
-        var useWrangler = $('#cp-cloudflare-use-wrangler').val() === '1';
+        var useCli = $('#cp-cloudflare-use-wrangler').val() === '1';
         var otherEnabled = $('#cp-github-enabled, #cp-gitlab-enabled, #cp-netlify-enabled, #cp-git-local-enabled, #cp-local-enabled, #cp-zip-enabled')
             .filter(':checked').length > 0;
 
         var $transformGuide = $('#cp-cf-transform-guide');
 
-        if (cfEnabled && !useWrangler && !$transformGuide.attr('data-dismissed')) {
+        if (cfEnabled && !useCli && !$transformGuide.attr('data-dismissed')) {
             if (noTransition) { $transformGuide.show(); } else { $transformGuide.slideDown(motionDurationLong); }
         } else {
             if (noTransition) { $transformGuide.hide(); } else { $transformGuide.slideUp(motionDurationLong); }
@@ -189,7 +189,7 @@ jQuery(document).ready(function($) {
         // Gray out the _headers checkbox: when only Workers (Direct Upload API) is enabled
         var $headersCheckbox = $('#cp-mati-headers');
         if ($headersCheckbox.length) {
-            var workersOnlyDirectApi = cfEnabled && !useWrangler && !otherEnabled;
+            var workersOnlyDirectApi = cfEnabled && !useCli && !otherEnabled;
             if (workersOnlyDirectApi) {
                 $headersCheckbox.prop('disabled', true).prop('checked', false);
             } else {
@@ -198,69 +198,72 @@ jQuery(document).ready(function($) {
             $headersCheckbox.closest('label').find('.nau-tooltip-trigger').toggleClass('disabled', workersOnlyDirectApi);
         }
 
-        var $guide = $('#cp-wrangler-guide');
-        if (cfEnabled && useWrangler && sgeData.wranglerInfo) {
-            var data = sgeData.wranglerInfo;
-            var html = '';
+        var $guide = $('#cp-cf-guide');
+        var html = '';
+        if (cfEnabled && useCli && sgeData.cfInfo) {
+            var data = sgeData.cfInfo;
+            var open = getAccordionState('cf-cli-guide') ? ' open' : '';
 
-            if (!data.found) {
-                html = '<details class="cp-guide-details"' + (getAccordionState('cf-wrangler-guide') ? ' open' : '') + '>' +
-                    '<summary>Wranglerが見つかりません</summary>' +
+            if (data.status === 'not_found') {
+                html = '<details class="cp-guide-details"' + open + '>' +
+                    '<summary>Cloudflare CLI（cf）が見つかりません</summary>' +
                     '<div class="cp-guide-content">' +
-                    '<p>サーバーにWrangler CLIが入っていないようです。</p>' +
+                    '<p>Cloudflare CLI（cf）がインストールされていないようです。</p>' +
                     '<p>以下のコマンドでインストールできます。</p>' +
-                    '<pre><code>npm install -g wrangler</code></pre>' +
+                    '<pre><code>npm install --global cf</code></pre>' +
                     '<p class="description">インストールできない環境では「使用しない」に切り替えてください。</p>' +
-                    '<p class="description"><a href="https://developers.cloudflare.com/workers/wrangler/install-and-update/" target="_blank" rel="noopener noreferrer">Wrangler公式ドキュメント →</a></p>' +
+                    '<p class="description"><a href="https://developers.cloudflare.com/cf/get-started/" target="_blank" rel="noopener noreferrer">Cloudflare CLI公式ドキュメント →</a></p>' +
                     '</div></details>';
-            } else if (data.needs_update) {
-                html = '<details class="cp-guide-details"' + (getAccordionState('cf-wrangler-guide') ? ' open' : '') + '>' +
-                    '<summary>Wranglerのアップデートが必要です</summary>' +
+            } else if (data.status === 'cannot_run') {
+                html = '<details class="cp-guide-details"' + open + '>' +
+                    '<summary>Cloudflare CLI（cf）を起動できません</summary>' +
+                    '<div class="cp-guide-content">' +
+                    '<p>cfは見つかりましたが、起動できませんでした。Node.jsが見つからないか、cfに対応していないバージョンの可能性があります。</p>' +
+                    (data.message ? '<pre><code>' + escapeHtml(data.message) + '</code></pre>' : '') +
+                    '</div></details>';
+            } else if (data.status === 'needs_update') {
+                html = '<details class="cp-guide-details"' + open + '>' +
+                    '<summary>Cloudflare CLI（cf）のアップデートが必要です</summary>' +
                     '<div class="cp-guide-content">' +
                     '<p>現在のバージョンは v' + escapeHtml(data.version) + ' です。</p>' +
-                    '<p>v4以上へ更新してください。</p>' +
-                    '<pre><code>npm install -g wrangler@latest</code></pre>' +
+                    '<p>v1以上へ更新してください。</p>' +
+                    '<pre><code>npm install --global cf@latest</code></pre>' +
                     '</div></details>';
             }
+        }
 
-            if (html) {
-                $guide.html(html);
-                syncWranglerGuideWidth();
-                $guide.find('.cp-guide-details').on('toggle', function() {
-                    saveAllAccordionStates();
-                });
-                $('#cp-cloudflare-use-wrangler').css({
-                    'border-bottom-left-radius': '0',
-                    'border-bottom-right-radius': '0'
-                });
-            } else {
-                $guide.empty();
-                $('#cp-cloudflare-use-wrangler').css({
-                    'border-bottom-left-radius': '',
-                    'border-bottom-right-radius': ''
-                });
-            }
+        var $select = $('#cp-cloudflare-use-wrangler');
+        if (html) {
+            $guide.html(html);
+            syncCfGuideWidth();
+            $guide.find('.cp-guide-details').on('toggle', function() {
+                saveAllAccordionStates();
+            });
+            $select.css({
+                'border-bottom-left-radius': '0',
+                'border-bottom-right-radius': '0'
+            });
         } else {
             $guide.empty();
-            $('#cp-cloudflare-use-wrangler').css({
+            $select.css({
                 'border-bottom-left-radius': '',
                 'border-bottom-right-radius': ''
             });
         }
     }
 
-    function syncWranglerGuideWidth() {
+    function syncCfGuideWidth() {
         var $select = $('#cp-cloudflare-use-wrangler');
-        var $details = $('#cp-wrangler-guide .cp-guide-details');
+        var $details = $('#cp-cf-guide .cp-guide-details');
         if ($details.length && $select.length) {
             $details.css('width', $select.outerWidth() + 'px');
         }
     }
 
-    $(window).on('resize', syncWranglerGuideWidth);
+    $(window).on('resize', syncCfGuideWidth);
 
     $('#cp-cloudflare-use-wrangler').on('change', function() {
-        // When switched to not using Wrangler, re-show the hidden guidance without waiting for save
+        // When switched to not using the Cloudflare CLI, re-show the hidden guidance without waiting for save
         if ($(this).val() === '0') {
             $('#cp-cf-transform-guide').removeAttr('data-dismissed');
             $('#cp-reshow-transform-guide').val('1');
@@ -489,10 +492,10 @@ jQuery(document).ready(function($) {
                 const isExpanded = $(this).attr('aria-expanded') === 'true';
                 states[sectionId] = isExpanded;
             });
-            // Open/closed state of the Wrangler guide <details>
-            var $wranglerGuideDetails = $('#cp-wrangler-guide .cp-guide-details');
-            if ($wranglerGuideDetails.length) {
-                states['cf-wrangler-guide'] = $wranglerGuideDetails.prop('open');
+            // Open/closed state of the Cloudflare CLI guide <details>
+            var $cfGuideDetails = $('#cp-cf-guide .cp-guide-details');
+            if ($cfGuideDetails.length) {
+                states['cf-cli-guide'] = $cfGuideDetails.prop('open');
             }
             localStorage.setItem('cp_accordion_states', JSON.stringify(states));
         } catch (e) {

@@ -1,5 +1,25 @@
 # リリースノート
 
+## 3.12.0 - 2026-12-11
+
+### 重要な変更
+
+- **Cloudflare CLIに切り替え**: Cloudflare Workersへのデプロイに使うツールを、WranglerからCloudflare CLIに変更しました。
+  - Wranglerを使っていた場合は、`npm install --global cf` でCloudflare CLIを入れてください。設定の変更は不要です。
+  - Cloudflare CLIを「使用する」に設定していて、Cloudflare CLIがインストールされていないときや起動できないときは、すべての出力先で静的化を停止します。
+  - Cloudflare CLI v1以上と、対応するNode.jsが必要です。
+
+### 改善
+
+- ランダム表示の対象カテゴリを、字下げせずに表示するようにしました。
+- Node.jsのバージョン管理ツール「n」でインストールしたNode.jsも、見つけられるようにしました。
+
+### バグ修正
+
+- Cloudflare CLIでデプロイする設定のとき、ログの設定情報で「_headers」が「無効」と表示される問題を修正しました。
+
+---
+
 ## 3.11.0 - 2026-12-09
 
 ### 機能追加

@@ -587,7 +587,7 @@ body.toplevel_page_carry-pod .nau-admin-wrap {
 
 /* Cloudflare Transform Rules guide */
 
-#cp-wrangler-guide {
+#cp-cf-guide {
     margin-bottom: 20px;
 }
 
@@ -626,7 +626,7 @@ body.toplevel_page_carry-pod .nau-admin-wrap {
     color: #1d2327;
 }
 
-#cp-wrangler-guide .cp-guide-details {
+#cp-cf-guide .cp-guide-details {
     margin-top: 0;
     border-top: none;
     border-top-left-radius: 0;

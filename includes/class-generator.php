@@ -118,6 +118,14 @@ class CP_Generator {
             $this->logger->add_log( '静的化を開始します' );
             $this->logger->clear_progress();
 
+            // Checked here so manual and automatic runs both stop before the backup and crawl
+            $cf_blocker = CP_Admin::get_instance()->get_cf_blocker( $this->settings );
+            if ( '' !== $cf_blocker ) {
+                $this->logger->add_log( $cf_blocker . ' 静的化を中止しました。', true );
+                $this->logger->update_progress( 0, 0, 'エラーが発生しました' );
+                return;
+            }
+
             if ( ! $this->run_before_generation( $context ) ) {
                 return;
             }
@@ -2177,9 +2185,9 @@ class CP_Generator {
      * Cloudflare Workers output
      */
     private function output_to_cloudflare_workers(): void {
-        // Wrangler CLI cannot run on Playground (WordPress Studio), so always use the Direct Upload API method
+        // The Cloudflare CLI cannot run on Playground (WordPress Studio), so always use the Direct Upload API method there
         if ( ! empty( $this->settings['cloudflare_use_wrangler'] ) && ! CP_Settings::is_playground() ) {
-            $this->output_to_cloudflare_wrangler();
+            $this->output_to_cloudflare_cf();
             return;
         }
 
@@ -2210,93 +2218,74 @@ class CP_Generator {
     }
 
     /**
-     * Cloudflare Workers output (Wrangler CLI method)
+     * Cloudflare Workers output (Cloudflare CLI method)
+     *
+     * Deployed as an assets-only Worker: 404.html is served through notFoundHandling and feeds through _redirects,
+     * so no Worker script (and no Wrangler bundler) is needed.
      */
-    private function output_to_cloudflare_wrangler(): void {
+    private function output_to_cloudflare_cf(): void {
         $start_time = microtime( true );
-        $this->logger->info( 'Cloudflare Workers（Wrangler）へのデプロイを開始' );
+        $this->logger->info( 'Cloudflare Workers（cf）へのデプロイを開始' );
 
-        $wrangler_info = CP_Admin::get_instance()->get_wrangler_info();
+        $admin = CP_Admin::get_instance();
+        $cf_blocker = $admin->get_cf_blocker( $this->settings );
+        if ( '' !== $cf_blocker ) {
+            $this->logger->add_log( 'Cloudflare Workers: ' . $cf_blocker, true );
+            return;
+        }
+        $cf_info = $admin->get_cf_info();
+        $this->logger->debug( 'cf検出: ' . $cf_info['path'] . ' (v' . $cf_info['version'] . ')' );
 
-        if ( ! $wrangler_info['found'] ) {
-            $this->logger->add_log( 'Cloudflare Workers: Wrangler CLIが見つかりません。インストールしてください。', true );
+        // cf executes cloudflare.config.ts, so these values must not reach it unless they match the saved-settings format
+        $account_id = (string) $this->settings['cloudflare_account_id'];
+        $script_name = (string) $this->settings['cloudflare_script_name'];
+        if ( ! preg_match( CP_Settings::CF_ACCOUNT_ID_PATTERN, $account_id ) || ! preg_match( CP_Settings::CF_SCRIPT_NAME_PATTERN, $script_name ) ) {
+            $this->logger->add_log( 'Cloudflare Workers: Account IDまたはWorker名の形式が正しくありません', true );
             return;
         }
 
-        if ( $wrangler_info['needs_update'] ) {
-            $this->logger->add_log( 'Cloudflare Workers: Wrangler v4以上が必要です（現在: v' . $wrangler_info['version'] . '）', true );
-            return;
-        }
-
-        $this->logger->debug( 'Wrangler検出: ' . $wrangler_info['path'] . ' (v' . $wrangler_info['version'] . ')' );
-
-        $wrangler_dir = $this->temp_dir . '_wrangler';
-        $public_dir = $wrangler_dir . '/public';
+        $cf_dir = $this->temp_dir . '_cf';
+        $public_dir = $cf_dir . '/public';
 
         if ( ! wp_mkdir_p( $public_dir ) ) {
-            $this->logger->add_log( 'Cloudflare Workers: Wrangler用一時ディレクトリの作成に失敗', true );
+            $this->logger->add_log( 'Cloudflare Workers: cf用一時ディレクトリの作成に失敗', true );
             return;
         }
 
         try {
             $this->copy_directory_recursive( $this->temp_dir, $public_dir );
 
-            $wrangler_toml = sprintf(
-                "name = %s\naccount_id = %s\ncompatibility_date = \"%s\"\nmain = \"worker.js\"\nsend_metrics = false\nworkers_dev = false\npreview_urls = false\n\n[assets]\ndirectory = \"./public\"\nbinding = \"ASSETS\"\n",
-                '"' . addcslashes( $this->settings['cloudflare_script_name'], '"\\' ) . '"',
-                '"' . addcslashes( $this->settings['cloudflare_account_id'], '"\\' ) . '"',
-                date( 'Y-m-d' )
+            $real_public_dir = realpath( $public_dir );
+            $redirects_content = $this->build_feed_redirects( $real_public_dir, $this->get_directory_file_paths( $real_public_dir ) );
+            if ( $redirects_content !== null ) {
+                if ( file_put_contents( $real_public_dir . '/_redirects', $redirects_content ) === false ) {
+                    $this->logger->add_log( 'Cloudflare Workers: _redirectsの生成に失敗', true );
+                    return;
+                }
+                $rule_count = count( preg_grep( '/^\s*[^#\s]/', explode( "\n", $redirects_content ) ) );
+                if ( $rule_count > 2000 ) {
+                    $this->logger->add_log( sprintf( 'Cloudflare Workers: 警告: _redirectsのルールが%d件あり、Cloudflareの上限（2,000件）を超えています', $rule_count ) );
+                }
+            }
+
+            $config_ts = sprintf(
+                "export default {\n  accountId: %s,\n  worker: {\n    name: %s,\n    compatibilityDate: %s,\n    workersDev: false,\n    previewUrls: false,\n    assets: { notFoundHandling: \"404-page\" },\n  },\n};\n",
+                wp_json_encode( $account_id ),
+                wp_json_encode( $script_name ),
+                wp_json_encode( date( 'Y-m-d' ) )
             );
 
-            if ( file_put_contents( $wrangler_dir . '/wrangler.toml', $wrangler_toml ) === false ) {
-                $this->logger->add_log( 'Cloudflare Workers: wrangler.tomlの生成に失敗', true );
-                $this->remove_directory( $wrangler_dir );
+            if ( file_put_contents( $cf_dir . '/cloudflare.config.ts', $config_ts ) === false ) {
+                $this->logger->add_log( 'Cloudflare Workers: cloudflare.config.tsの生成に失敗', true );
                 return;
             }
-
-            $worker_js = <<<'JS'
-export default {
-    async fetch(request, env) {
-        if (!env.ASSETS) {
-            return new Response('Service configuration error.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-        }
-        const response = await env.ASSETS.fetch(request);
-        // Feeds are exported as <dir>/index.xml, which static assets do not resolve for /<dir>/ or /<dir>
-        if (response.status === 404 && (request.method === 'GET' || request.method === 'HEAD')) {
-            const feedUrl = new URL(request.url);
-            if (!feedUrl.pathname.split('/').pop().includes('.')) {
-                feedUrl.pathname = feedUrl.pathname.replace(/\/?$/, '/index.xml');
-                const feedResponse = await env.ASSETS.fetch(new Request(feedUrl, request));
-                if (feedResponse.status === 200) {
-                    return feedResponse;
-                }
-            }
-        }
-        if (response.status === 404) {
-            try {
-                const url = new URL(request.url);
-                const notFoundResponse = await env.ASSETS.fetch(url.origin + '/404.html');
-                if (notFoundResponse.status === 200) {
-                    return new Response(notFoundResponse.body, { status: 404, statusText: 'Not Found', headers: notFoundResponse.headers });
-                }
-            } catch (e) {}
-        }
-        return response;
-    }
-};
-JS;
-
-            if ( file_put_contents( $wrangler_dir . '/worker.js', $worker_js ) === false ) {
-                $this->logger->add_log( 'Cloudflare Workers: worker.jsの生成に失敗', true );
-                $this->remove_directory( $wrangler_dir );
-                return;
-            }
-
-            $api_token = $this->settings['cloudflare_api_token'];
 
             $env_vars = array(
-                'CLOUDFLARE_API_TOKEN'   => $api_token,
-                'WRANGLER_SEND_METRICS'  => 'false',
+                'CLOUDFLARE_API_TOKEN'  => $this->settings['cloudflare_api_token'],
+                // Must match accountId in the config, or cf refuses to deploy
+                'CLOUDFLARE_ACCOUNT_ID' => $account_id,
+                'CI'                    => 'true',
+                'CF_SEND_TELEMETRY'     => 'false',
             );
 
             $descriptors = array(
@@ -2305,20 +2294,19 @@ JS;
                 2 => array( 'pipe', 'w' ),
             );
 
-            $cmd = escapeshellarg( $wrangler_info['path'] ) . ' deploy';
-            $this->logger->debug( 'Wranglerコマンド: ' . $cmd );
+            $cmd = escapeshellarg( $cf_info['path'] ) . ' deploy ./public';
+            $this->logger->debug( 'cfコマンド: ' . $cmd );
 
             $process = proc_open(
                 $cmd,
                 $descriptors,
                 $pipes,
-                $wrangler_dir,
+                $cf_dir,
                 array_merge( $this->get_env_for_proc(), $env_vars )
             );
 
             if ( ! is_resource( $process ) ) {
-                $this->logger->add_log( 'Cloudflare Workers: Wranglerプロセスの起動に失敗', true );
-                $this->remove_directory( $wrangler_dir );
+                $this->logger->add_log( 'Cloudflare Workers: cfプロセスの起動に失敗', true );
                 return;
             }
 
@@ -2345,7 +2333,6 @@ JS;
                     proc_close( $process );
                     fclose( $pipes[1] );
                     fclose( $pipes[2] );
-                    $this->remove_directory( $wrangler_dir );
                     $this->logger->add_log( 'Cloudflare Workers: デプロイがタイムアウトしました', true );
                     return;
                 }
@@ -2360,32 +2347,26 @@ JS;
             $return_code = proc_close( $process );
 
             if ( ! empty( $stdout ) ) {
-                $this->logger->debug( 'Wrangler stdout: ' . $stdout );
+                $this->logger->debug( 'cf stdout: ' . $stdout );
             }
             if ( ! empty( $stderr ) ) {
-                $lines = explode( "\n", $stderr );
-                foreach ( $lines as $line ) {
-                    $line = trim( $line );
-                    if ( ! empty( $line ) && stripos( $line, 'warn' ) !== false ) {
-                        $this->logger->debug( 'Wrangler warning: ' . $line );
-                    }
-                }
-                $this->logger->debug( 'Wrangler stderr: ' . $stderr );
+                $this->logger->debug( 'cf stderr: ' . $stderr );
             }
 
             if ( $return_code !== 0 ) {
-                $error_msg = ! empty( $stderr ) ? $stderr : 'デプロイに失敗しました（exit code: ' . $return_code . '）';
+                // cf prints its error box to stdout
+                $output = trim( $stderr . "\n" . $stdout );
+                $error_msg = $output !== '' ? $output : 'デプロイに失敗しました（exit code: ' . $return_code . '）';
                 $this->logger->add_log( 'Cloudflare Workers: ' . $error_msg, true );
-                $this->remove_directory( $wrangler_dir );
                 return;
             }
 
             $elapsed = microtime( true ) - $start_time;
-            $this->logger->info( sprintf( 'Cloudflare Workers（Wrangler）へのデプロイ完了 (%.1f秒)', $elapsed ) );
-            $this->logger->add_log( 'Cloudflare Workers出力完了: ' . $this->settings['cloudflare_script_name'] );
+            $this->logger->info( sprintf( 'Cloudflare Workers（cf）へのデプロイ完了 (%.1f秒)', $elapsed ) );
+            $this->logger->add_log( 'Cloudflare Workers出力完了: ' . $script_name );
 
         } finally {
-            $this->remove_directory( $wrangler_dir );
+            $this->remove_directory( $cf_dir );
         }
     }
 
@@ -2450,7 +2431,7 @@ JS;
         }
 
         // Sent to Netlify only; the export directory is shared with the other destinations
-        $redirects_content = $this->build_netlify_redirects( $real_dir, array_keys( $file_digests ) );
+        $redirects_content = $this->build_feed_redirects( $real_dir, array_keys( $file_digests ) );
         if ( $redirects_content !== null ) {
             $file_digests['_redirects'] = sha1( $redirects_content );
         }
@@ -2551,7 +2532,7 @@ JS;
     }
 
     /**
-     * Build _redirects so that feed URLs (/feed/, /feed) serve the exported <dir>/index.xml on Netlify
+     * Build _redirects so that feed URLs (/feed/, /feed) serve the exported <dir>/index.xml on Netlify and Cloudflare Workers
      *
      * Rules are appended after the user's own _redirects (if any), so the user's rules take precedence.
      *
@@ -2559,7 +2540,7 @@ JS;
      * @param string[] $relative_paths Paths of the files to deploy, relative to $real_dir
      * @return string|null Full _redirects content, or null when there is no feed to rewrite
      */
-    private function build_netlify_redirects( string $real_dir, array $relative_paths ): ?string {
+    private function build_feed_redirects( string $real_dir, array $relative_paths ): ?string {
         $rules = '';
         foreach ( $relative_paths as $relative_path ) {
             $relative_path = str_replace( '\\', '/', $relative_path );
@@ -2567,7 +2548,7 @@ JS;
                 continue;
             }
             $dir = substr( $relative_path, 0, -strlen( '/index.xml' ) );
-            // Whitespace would break the line format, and ":" / "*" are placeholders in Netlify rules
+            // Whitespace would break the line format, and ":" / "*" are placeholders in Netlify and Cloudflare rules
             if ( preg_match( '/[\s:*\x00-\x1F\x7F]/', $dir ) ) {
                 continue;
             }
@@ -3504,7 +3485,7 @@ JS;
         }
 
         // Don't generate _headers when only Cloudflare Workers (Direct Upload API) is enabled and there is no other output
-        // When using Wrangler, _headers works, so don't skip
+        // When deploying with the Cloudflare CLI, _headers works, so don't skip
         $settings = CP_Settings::get_instance()->get_settings();
         if ( ! empty( $settings['cloudflare_enabled'] ) && empty( $settings['cloudflare_use_wrangler'] ) ) {
             $other_destinations = array( 'github_enabled', 'gitlab_enabled', 'netlify_enabled', 'git_local_enabled', 'local_enabled', 'zip_enabled' );

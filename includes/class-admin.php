@@ -27,6 +27,7 @@ if ( false ) {
 class CP_Admin {
 
     private static ?self $instance = null;
+    private ?array $cf_info = null;
 
     public static function get_instance(): static {
         if ( null === self::$instance ) {
@@ -167,15 +168,16 @@ class CP_Admin {
         );
 
         if ( $hook === 'carry-pod_page_carry-pod-settings' || $hook === 'carry-pod-1_page_carry-pod-settings' ) {
-            $js_data['wranglerInfo'] = $this->detect_wrangler();
+            $js_data['cfInfo'] = $this->get_cf_info();
             $logger = CP_Logger::get_instance();
             $js_data['isRunning'] = $logger->is_running();
         }
 
         if ( $hook === 'toplevel_page_carry-pod' || $hook === 'toplevel_page_carry-pod-1' ) {
             $settings_manager = CP_Settings::get_instance();
-            $validation = $settings_manager->validate_settings( $settings_manager->get_settings() );
-            if ( is_wp_error( $validation ) ) {
+            $settings = $settings_manager->get_settings();
+            $validation = $settings_manager->validate_settings( $settings );
+            if ( is_wp_error( $validation ) || '' !== $this->get_cf_blocker( $settings ) ) {
                 $js_data['settingsError'] = true;
             }
         }
@@ -204,6 +206,7 @@ class CP_Admin {
         $settings = $settings_manager->get_settings();
         $settings_validation = $settings_manager->validate_settings( $settings );
         $settings_error = is_wp_error( $settings_validation ) ? $settings_validation->get_error_message() : '';
+        $cf_blocker = $this->get_cf_blocker( $settings );
 
         if ( empty( $settings['commit_message'] ) ) {
             $settings['commit_message'] = 'update:' . current_time( 'Ymd_His' );
@@ -231,6 +234,8 @@ class CP_Admin {
         ?>
         <div class="wrap nau-admin-wrap">
             <h1>静的化の実行</h1>
+
+            <?php $this->render_cf_notice( $settings ); ?>
 
             <?php
             $error_notification = get_option( 'cp_error_notification', false );
@@ -303,7 +308,7 @@ class CP_Admin {
                 </div>
 
                 <div class="cp-execute-section">
-                    <button type="button" id="cp-execute-button" class="button button-primary" <?php echo ( $is_running || $settings_error ) ? 'disabled' : ''; ?>>
+                    <button type="button" id="cp-execute-button" class="button button-primary" <?php echo ( $is_running || $settings_error || $cf_blocker ) ? 'disabled' : ''; ?>>
                         <?php echo $is_running ? '静的化中...' : '静的化を実行'; ?>
                     </button>
                     <button type="button" id="cp-cancel-button" class="button button-caution" <?php echo ! $is_running ? 'disabled' : ''; ?>>
@@ -335,7 +340,7 @@ class CP_Admin {
         $logger = CP_Logger::get_instance();
         $is_running = $logger->is_running();
 
-        // Do not show UI for CLI-dependent features (local Git, Wrangler) on Playground (WordPress Studio)
+        // Do not show UI for CLI-dependent features (local Git, Cloudflare CLI) on Playground (WordPress Studio)
         $is_playground = CP_Settings::is_playground();
 
         if ( isset( $_GET['debugmode'] ) ) {
@@ -386,6 +391,8 @@ class CP_Admin {
         ?>
         <div class="wrap nau-admin-wrap">
             <h1>CarryPod 設定</h1>
+
+            <?php $this->render_cf_notice( $settings ); ?>
 
             <?php if ( $is_debug_mode ) : ?>
             <div class="notice notice-warning">
@@ -465,14 +472,14 @@ class CP_Admin {
                         <?php if ( ! $is_playground ) : ?>
                         <div class="nau-form-group">
                             <label for="cp-cloudflare-use-wrangler">
-                                Wrangler
-                                <?php echo $this->render_tooltip( 'Cloudflare公式CLIでデプロイします。レスポンスヘッダー変換ルールの設定が不要になります。<br>必要環境: Node.js + Wrangler CLI（v4以上）' ); ?>
+                                Cloudflare CLI（cf）
+                                <?php echo $this->render_tooltip( 'Cloudflare公式CLI（cf）でデプロイします。レスポンスヘッダー変換ルールの設定が不要になります。<br>必要環境: Node.js + Cloudflare CLI（v1以上）' ); ?>
                             </label>
                             <select id="cp-cloudflare-use-wrangler" name="cloudflare_use_wrangler">
                                 <option value="0" <?php selected( empty( $settings['cloudflare_use_wrangler'] ) ); ?>>使用しない</option>
                                 <option value="1" <?php selected( ! empty( $settings['cloudflare_use_wrangler'] ) ); ?>>使用する</option>
                             </select>
-                            <div id="cp-wrangler-guide"></div>
+                            <div id="cp-cf-guide"></div>
                         </div>
                         <?php endif; ?>
 
@@ -1019,7 +1026,7 @@ class CP_Admin {
                         </label>
                     </div>
 
-                    <div id="cp-random-settings" class="nau-subsection" <?php echo empty( $settings['enable_random_redirect'] ) ? 'style="display:none;"' : ''; ?>>
+                    <div id="cp-random-settings" <?php echo empty( $settings['enable_random_redirect'] ) ? 'style="display:none;"' : ''; ?>>
                         <div class="nau-form-group">
                             <label>対象カテゴリ <span class="required">*</span></label>
                             <?php $random_categories = (array) ( $settings['random_categories'] ?? array() ); ?>
@@ -1430,7 +1437,7 @@ class CP_Admin {
             ) );
         }
 
-        // A notice re-shown by switching to not using Wrangler on screen keeps showing until dismissed again
+        // A notice re-shown by switching to not using the Cloudflare CLI on screen keeps showing until dismissed again
         $reshow_guide = ! empty( $_POST['reshow_transform_guide'] )
             || ( ! empty( $old_settings['cloudflare_use_wrangler'] ) && empty( $settings['cloudflare_use_wrangler'] ) );
         if ( null !== $hidden_guide_hash ) {
@@ -1630,8 +1637,8 @@ class CP_Admin {
             $log_text .= "    - llms.txt: " . ( ! empty( $settings['enable_llms_txt'] ) ? '有効' : '無効' ) . "\n";
             if ( defined( 'MATI_VERSION' ) && class_exists( 'Mati_Settings' ) ) {
                 $headers_enabled = ! empty( $settings['generate_mati_headers'] );
-                // Treat as disabled when only Cloudflare Workers is enabled and there is no other output destination
-                if ( $headers_enabled && ! empty( $settings['cloudflare_enabled'] ) ) {
+                // Treat as disabled when only Cloudflare Workers (Direct Upload API) is enabled and there is no other output destination
+                if ( $headers_enabled && ! empty( $settings['cloudflare_enabled'] ) && empty( $settings['cloudflare_use_wrangler'] ) ) {
                     $other_destinations = array( 'github_enabled', 'gitlab_enabled', 'netlify_enabled', 'git_local_enabled', 'local_enabled', 'zip_enabled' );
                     $has_other          = false;
                     foreach ( $other_destinations as $key ) {
@@ -1818,19 +1825,68 @@ class CP_Admin {
         ) );
     }
 
-    public function get_wrangler_info(): array {
-        return $this->detect_wrangler();
+    /**
+     * Cloudflare CLI (cf) detection, cached for the request since it starts a Node.js process
+     *
+     * status: ready / not_found / cannot_run (found but does not start, e.g. Node.js missing or too old) / needs_update
+     */
+    public function get_cf_info(): array {
+        if ( null === $this->cf_info ) {
+            $this->cf_info = $this->detect_cf();
+        }
+        return $this->cf_info;
     }
 
-    private function detect_wrangler(): array {
+    /**
+     * Why generation must not run, or '' when it can
+     *
+     * Falling back to the Direct Upload API would silently drop the _headers rules (Mati's security headers),
+     * so while the CLI is selected but unusable every destination stops, not only Cloudflare.
+     */
+    public function get_cf_blocker( array $settings ): string {
+        if ( empty( $settings['cloudflare_enabled'] ) || empty( $settings['cloudflare_use_wrangler'] ) || CP_Settings::is_playground() ) {
+            return '';
+        }
+
+        $info = $this->get_cf_info();
+        return match ( $info['status'] ) {
+            'ready'        => '',
+            'not_found'    => 'Cloudflare CLI（cf）が見つかりません。ターミナルで npm install --global cf を実行してインストールしてください。',
+            'needs_update' => 'Cloudflare CLI（cf）の更新が必要です（現在: v' . $info['version'] . '、必要: v1以上）。',
+            default        => 'Cloudflare CLI（cf）を起動できませんでした。Node.js が見つからないか、cf に対応していないバージョンの可能性があります。'
+                . ( '' !== $info['message'] ? '（' . $info['message'] . '）' : '' ),
+        };
+    }
+
+    /** Notice at the top of the CarryPod screens while generation is stopped for the Cloudflare CLI */
+    private function render_cf_notice( array $settings ): void {
+        $blocker = $this->get_cf_blocker( $settings );
+        if ( '' === $blocker ) {
+            delete_option( 'cp_cf_migration_notice' );
+            return;
+        }
+
+        echo '<div class="notice notice-error">';
+        if ( get_option( 'cp_cf_migration_notice' ) ) {
+            echo '<p><strong>Cloudflare Workers へのデプロイに、Wrangler の代わりに Cloudflare CLI（cf）を使うようになりました。</strong></p>';
+            echo '<p>ターミナルで <code>npm install --global cf</code> を実行すれば、これまでどおりデプロイできます。Worker や CarryPod の設定を変える必要はありません。</p>';
+        }
+        echo '<p>' . esc_html( $blocker ) . '</p>';
+        echo '<p>Cloudflare CLI の準備ができるまで、すべての出力先で静的化を停止しています。</p>';
+        echo '</div>';
+    }
+
+    private function detect_cf(): array {
+        $info = array(
+            'status'  => 'not_found',
+            'path'    => '',
+            'version' => '',
+            'message' => '',
+        );
+
         // Skip detection on Playground (WordPress Studio) since proc_open fails without an error
         if ( CP_Settings::is_playground() ) {
-            return array(
-                'found'        => false,
-                'path'         => '',
-                'version'      => '',
-                'needs_update' => false,
-            );
+            return $info;
         }
 
         $extended_path = $this->get_extended_path();
@@ -1838,12 +1894,9 @@ class CP_Admin {
         $separator = $is_windows ? ';' : ':';
         $dirs = explode( $separator, $extended_path );
 
-        $executables = array( 'wrangler' );
-        if ( $is_windows ) {
-            $executables = array( 'wrangler.cmd', 'wrangler.exe', 'wrangler.ps1' );
-        }
+        // The "cf" alias can collide with the Cloud Foundry CLI, so only the "cloudflare" alias is used
+        $executables = $is_windows ? array( 'cloudflare.cmd', 'cloudflare.exe' ) : array( 'cloudflare' );
 
-        $full_path = '';
         foreach ( $dirs as $dir ) {
             $dir = rtrim( $dir, '/\\' );
             if ( empty( $dir ) || ! is_dir( $dir ) ) {
@@ -1851,65 +1904,82 @@ class CP_Admin {
             }
             foreach ( $executables as $exe ) {
                 $candidate = $dir . DIRECTORY_SEPARATOR . $exe;
-                if ( ! is_file( $candidate ) ) {
-                    continue;
-                }
-                if ( $is_windows || is_executable( $candidate ) ) {
-                    $full_path = $candidate;
+                if ( is_file( $candidate ) && ( $is_windows || is_executable( $candidate ) ) ) {
+                    $info['path'] = $candidate;
                     break 2;
                 }
             }
         }
 
-        if ( empty( $full_path ) ) {
-            return array(
-                'found'        => false,
-                'path'         => '',
-                'version'      => '',
-                'needs_update' => false,
-            );
+        if ( '' === $info['path'] ) {
+            return $info;
         }
 
+        // cf itself refuses to start on an unsupported Node.js and says which version it needs, so its output is the Node.js check
+        $result = $this->run_with_timeout( escapeshellarg( $info['path'] ) . ' --version', 15 );
+
+        if ( 0 !== $result['code'] ) {
+            $info['status'] = 'cannot_run';
+            $info['message'] = mb_substr( trim( $result['stderr'] . "\n" . $result['stdout'] ), 0, 300 );
+            return $info;
+        }
+
+        // Anything other than a bare version number is some other "cloudflare" command
+        if ( ! preg_match( '/^(\d+)\.\d+\.\d+\S*$/', trim( $result['stdout'] ), $matches ) ) {
+            $info['path'] = '';
+            return $info;
+        }
+
+        $info['version'] = trim( $result['stdout'] );
+        $info['status'] = (int) $matches[1] < 1 ? 'needs_update' : 'ready';
+        return $info;
+    }
+
+    /** Run a command with the extended PATH, giving up after $timeout seconds */
+    private function run_with_timeout( string $cmd, int $timeout ): array {
         $descriptors = array(
             0 => array( 'pipe', 'r' ),
             1 => array( 'pipe', 'w' ),
             2 => array( 'pipe', 'w' ),
         );
 
-        $process = proc_open( escapeshellarg( $full_path ) . ' --version', $descriptors, $pipes );
+        $env = array_merge( getenv(), $this->get_extended_path_env() );
+        $process = proc_open( $cmd, $descriptors, $pipes, null, $env );
         if ( ! is_resource( $process ) ) {
-            return array(
-                'found'        => true,
-                'path'         => $full_path,
-                'version'      => '',
-                'needs_update' => false,
-            );
+            return array( 'code' => -1, 'stdout' => '', 'stderr' => '' );
         }
 
         fclose( $pipes[0] );
-        $version_output = trim( stream_get_contents( $pipes[1] ) );
+        stream_set_blocking( $pipes[1], false );
+        stream_set_blocking( $pipes[2], false );
+
+        $stdout = '';
+        $stderr = '';
+        $start = time();
+
+        while ( true ) {
+            $status = proc_get_status( $process );
+            $stdout .= (string) stream_get_contents( $pipes[1] );
+            $stderr .= (string) stream_get_contents( $pipes[2] );
+
+            if ( ! $status['running'] ) {
+                $code = $status['exitcode'];
+                break;
+            }
+            if ( ( time() - $start ) > $timeout ) {
+                proc_terminate( $process );
+                $code = -1;
+                $stderr .= "\nTimed out after {$timeout} seconds";
+                break;
+            }
+            usleep( 100000 );
+        }
+
         fclose( $pipes[1] );
         fclose( $pipes[2] );
         proc_close( $process );
 
-        if ( preg_match( '/(\d+\.\d+\.\d+)/', $version_output, $matches ) ) {
-            $version = $matches[1];
-            $major = intval( explode( '.', $version )[0] );
-
-            return array(
-                'found'        => true,
-                'path'         => $full_path,
-                'version'      => $version,
-                'needs_update' => $major < 4,
-            );
-        }
-
-        return array(
-            'found'        => true,
-            'path'         => $full_path,
-            'version'      => '',
-            'needs_update' => false,
-        );
+        return array( 'code' => $code, 'stdout' => $stdout, 'stderr' => $stderr );
     }
 
     /** PATH supplemented with common Node.js/npm/pnpm install paths */
@@ -1927,6 +1997,8 @@ class CP_Admin {
                 if ( ! empty( $nvm_version ) ) {
                     $priority_paths[] = $home . '/.nvm/versions/node/' . $nvm_version . '/bin';
                 }
+                // n with N_PREFIX=~/.n (the default prefix /usr/local/bin is covered by the system paths below)
+                $priority_paths[] = $home . '/.n/bin';
                 $priority_paths[] = $home . '/Library/pnpm';
                 $priority_paths[] = $home . '/.local/share/pnpm';
                 $priority_paths[] = $home . '/.npm-global/bin';

@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Carry Pod
- * Version: 3.11.0
+ * Version: 3.12.0
  * Description: WordPressサイトを静的化してデプロイするプラグイン
  * Requires at least: 7.0
  * Tested up to: 7.2
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'CP_VERSION', '3.11.0' );
+define( 'CP_VERSION', '3.12.0' );
 define( 'CP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'CP_PLUGIN_FILE', __FILE__ );
@@ -187,6 +187,7 @@ class Carry_Pod {
         delete_option( 'cp_settings' );
         delete_option( 'cp_logs' );
         delete_option( 'cp_transform_guide_hidden' );
+        delete_option( 'cp_cf_migration_notice' );
 
         $roles = array( 'administrator', 'editor' );
         $caps = array( 'cp_execute', 'cp_manage_settings' );
@@ -275,6 +276,15 @@ class Carry_Pod {
             // so discard and rebuild it only when updating to 3.2.0
             if ( version_compare( $current_version, '3.2.0', '<' ) ) {
                 CP_Cache::get_instance()->clear_all();
+            }
+
+            // 3.12.0 replaced Wrangler with the Cloudflare CLI (cf): tell sites that deployed with Wrangler what to install.
+            // The notice clears itself once cf is detected (CP_Admin::render_cf_notice)
+            if ( version_compare( $current_version, '3.12.0', '<' ) ) {
+                $settings = get_option( 'cp_settings', array() );
+                if ( ! empty( $settings['cloudflare_enabled'] ) && ! empty( $settings['cloudflare_use_wrangler'] ) ) {
+                    update_option( 'cp_cf_migration_notice', true, false );
+                }
             }
 
             update_option( 'cp_version', CP_VERSION );

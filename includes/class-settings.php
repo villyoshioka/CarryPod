@@ -22,6 +22,10 @@ if ( false ) {
 
 class CP_Settings {
 
+    /** Also checked right before a Cloudflare CLI deploy, since cf executes these values as part of cloudflare.config.ts */
+    public const CF_ACCOUNT_ID_PATTERN  = '/^[a-f0-9]{32}$/';
+    public const CF_SCRIPT_NAME_PATTERN = '/^[a-z0-9][a-z0-9_-]{0,62}$/';
+
     private static ?self $instance = null;
     private ?string $encryption_key = null;
 
@@ -46,7 +50,7 @@ class CP_Settings {
      *
      * WordPress Studio uses Playground internally, and in this environment
      * exec / proc_open fail without raising an error, so CLI-dependent features
-     * (local Git, Wrangler CLI) must be disabled.
+     * (local Git, Cloudflare CLI) must be disabled.
      * SERVER_SOFTWARE is set to 'PHP.wasm'.
      */
     public static function is_playground(): bool {
@@ -308,6 +312,7 @@ class CP_Settings {
         $defaults = array(
             'version' => CP_VERSION,
             'cloudflare_enabled' => false,
+            // Deploy with the Cloudflare CLI (cf). The key name predates the switch from Wrangler and is kept for import/export compatibility
             'cloudflare_use_wrangler' => false,
             'cloudflare_api_token' => '',
             'cloudflare_account_id' => '',
@@ -588,13 +593,13 @@ class CP_Settings {
 
             if ( empty( $settings['cloudflare_account_id'] ) ) {
                 $errors[] = 'Cloudflare Account IDを入力してください。';
-            } elseif ( ! preg_match( '/^[a-f0-9]{32}$/', $settings['cloudflare_account_id'] ) ) {
+            } elseif ( ! preg_match( self::CF_ACCOUNT_ID_PATTERN, $settings['cloudflare_account_id'] ) ) {
                 $errors[] = 'Cloudflare Account IDの形式が正しくありません（32文字の16進数）';
             }
 
             if ( empty( $settings['cloudflare_script_name'] ) ) {
                 $errors[] = 'Worker名を入力してください。';
-            } elseif ( ! preg_match( '/^[a-z0-9][a-z0-9_-]{0,62}$/', $settings['cloudflare_script_name'] ) ) {
+            } elseif ( ! preg_match( self::CF_SCRIPT_NAME_PATTERN, $settings['cloudflare_script_name'] ) ) {
                 $errors[] = 'Worker名は英小文字・数字で始まり、英小文字・数字・ハイフン・アンダースコアのみ使用できます（最大63文字）';
             }
         }
