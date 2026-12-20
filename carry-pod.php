@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Carry Pod
- * Version: 3.12.1
+ * Version: 3.12.2
  * Description: WordPressサイトを静的化してデプロイするプラグイン
  * Requires at least: 7.0
  * Tested up to: 7.2
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'CP_VERSION', '3.12.1' );
+define( 'CP_VERSION', '3.12.2' );
 define( 'CP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'CP_PLUGIN_FILE', __FILE__ );
@@ -139,7 +139,6 @@ class Carry_Pod {
             'url_mode' => 'relative',
             'timeout' => 600,
             'auto_generate' => false,
-            'use_parallel_crawling' => true,
             'commit_message' => '',
             'enable_tag_archive' => false,
             'enable_date_archive' => false,
@@ -290,6 +289,12 @@ class Carry_Pod {
             // Cache generated before 3.2.0 may have inaccurate dependent-post records,
             // so discard and rebuild it only when updating to 3.2.0
             if ( version_compare( $current_version, '3.2.0', '<' ) ) {
+                CP_Cache::get_instance()->clear_all();
+            }
+
+            // Before 3.12.2 the parallel crawler cached raw pages and the sequential path converted ones;
+            // both now cache converted pages, so drop entries of either kind once
+            if ( version_compare( $current_version, '3.12.2', '<' ) ) {
                 CP_Cache::get_instance()->clear_all();
             }
 

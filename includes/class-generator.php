@@ -122,7 +122,7 @@ class CP_Generator {
             $cf_blocker = CP_Admin::get_instance()->get_cf_blocker( $this->settings );
             if ( '' !== $cf_blocker ) {
                 $this->logger->add_log( $cf_blocker . ' 静的化を中止しました。', true );
-                $this->logger->update_progress( 0, 0, 'エラーが発生しました' );
+                $this->logger->fail_progress();
                 return;
             }
 
@@ -142,145 +142,65 @@ class CP_Generator {
             }
 
             $urls = $this->get_urls_to_generate();
+            $this->logger->add_log( 'URL取得完了: ' . count( $urls ) . '件' );
+
+            // Excluded pages are deleted before output anyway: skip them so their errors don't mark the run as failed
+            $urls = array_values( array_filter( $urls, fn( string $url ): bool => ! $this->is_excluded_path( $this->url_to_path( $url ) ) ) );
             $total_urls = count( $urls );
-            $this->logger->add_log( 'URL取得完了: ' . $total_urls . '件' );
 
             // Page generation (0-80%) + assets etc. (80-90%) + output processing (90-100%)
             $total_steps = 100;
-            $current_step = 0;
             $page_step_ratio = 80.0 / max( 1, $total_urls );
 
-            $generated_files = array();
-            $cache_enabled = true;
             $cache_used_count = 0;
             $generated_count = 0;
-            $use_parallel = ! empty( $this->settings['use_parallel_crawling'] );
+            $failed_urls = array();
+
+            $pending_urls = array();
+            foreach ( $urls as $url ) {
+                $html = $this->cache->is_valid( $url, $this->resolve_post_id( $url ) ) ? $this->cache->get( $url ) : false;
+                if ( $html === false ) {
+                    $pending_urls[] = $url;
+                    continue;
+                }
+                $this->write_page( $url, $html );
+                $cache_used_count++;
+            }
 
             // Fall back to sequential crawling in environments without the curl extension (php-wasm, etc.)
-            if ( $use_parallel && ! function_exists( 'curl_multi_init' ) ) {
-                $use_parallel = false;
+            $parallel_crawler = null;
+            if ( function_exists( 'curl_multi_init' ) ) {
+                $parallel_crawler = new CP_Parallel_Crawler();
+                $parallel_crawler->set_concurrency( 5 );
+                $parallel_crawler->set_timeout( (int) ( $this->settings['timeout'] ?? 300 ) );
+            } else {
                 $this->logger->add_log( 'curl拡張が利用できないため、逐次クローリングに切り替えました' );
             }
 
-            if ( $use_parallel && class_exists( 'CP_Parallel_Crawler' ) ) {
-                $this->logger->add_log( '並列クローリングモードで処理を開始' );
+            foreach ( array_chunk( $pending_urls, 10 ) as $batch_urls ) {
+                $responses = $parallel_crawler
+                    ? $parallel_crawler->crawl_urls( $batch_urls )
+                    : array_combine( $batch_urls, array_map( array( $this, 'fetch_page' ), $batch_urls ) );
 
-                $parallel_crawler = new CP_Parallel_Crawler();
-                $parallel_crawler->set_concurrency( 5 );
-                $parallel_crawler->set_timeout( 30 );
-                $parallel_crawler->set_url_to_dependent_posts_map( $this->url_to_dependent_posts_map );
-                $parallel_crawler->set_url_to_post_id_map( $this->url_to_post_id_map );
-
-                $batch_size = 10;
-                $url_batches = array_chunk( $urls, $batch_size );
-
-                $processed_urls = 0;
-                foreach ( $url_batches as $batch_index => $batch_urls ) {
-                    $batch_num = $batch_index + 1;
-                    $total_batches = count( $url_batches );
-                    $processed_urls += count( $batch_urls );
-                    $current_step = (int) ( $processed_urls * $page_step_ratio );
-
-                    $this->logger->update_progress(
-                        $current_step,
-                        $total_steps,
-                        'ページを生成中: ' . $processed_urls . ' / ' . $total_urls
-                    );
-
-                    $results = $cache_enabled ?
-                        $parallel_crawler->crawl_with_cache( $batch_urls ) :
-                        $parallel_crawler->crawl_urls( $batch_urls );
-
-                    foreach ( $results as $url => $result ) {
-                        if ( $result['cached'] ) {
-                            $cache_used_count++;
-                        } else {
-                            $generated_count++;
-                        }
-
-                        if ( $result['status_code'] == 200 && ! empty( $result['content'] ) ) {
-                            $html = $this->process_page_content( $url, $result['content'] );
-
-                            $path = $this->url_to_path( $url );
-                            $file_path = $this->temp_dir . '/' . $path;
-                            $dir = dirname( $file_path );
-                            if ( ! is_dir( $dir ) ) {
-                                mkdir( $dir, 0755, true );
-                            }
-                            file_put_contents( $file_path, $html );
-
-                            $generated_files[ $path ] = $html;
-
-                            $parsed_url = wp_parse_url( $url );
-                            $url_path = $parsed_url['path'] ?? '/';
-                            $this->generated_html_pages[] = array(
-                                'url' => $url_path,
-                                'path' => $path,
-                            );
-                        }
+                foreach ( $responses as $url => $response ) {
+                    $html = $this->save_page( $url, $response );
+                    if ( is_wp_error( $html ) ) {
+                        $failed_urls[] = $url;
+                        continue;
                     }
+                    $this->cache_page( $url, $html );
+                    $generated_count++;
                 }
-            } else {
-                $progress_interval = max( 1, (int) ( $total_urls / 20 ) );
 
-                foreach ( $urls as $index => $url ) {
-                    if ( $index % $progress_interval === 0 || $index === $total_urls - 1 ) {
-                        $current_step = (int) ( ( $index + 1 ) * $page_step_ratio );
-                        $this->logger->update_progress( $current_step, $total_steps, 'ページを生成中: ' . ( $index + 1 ) . ' / ' . $total_urls );
-                    }
-
-                    // Reset per URL so dependent posts from the previous URL don't leak in
-                    $this->cache->clear_dependent_posts();
-
-                    $post_id = $this->url_to_post_id_map[ $url ] ?? 0;
-
-                    if ( $post_id > 0 ) {
-                        $this->cache->add_dependent_post( $post_id );
-                    }
-
-                    if ( isset( $this->url_to_dependent_posts_map[ $url ] ) ) {
-                        foreach ( $this->url_to_dependent_posts_map[ $url ] as $dependent_id ) {
-                            $this->cache->add_dependent_post( $dependent_id );
-                        }
-                    }
-
-                    if ( $cache_enabled && $this->cache->is_valid( $url, $post_id ) ) {
-                        $html = $this->cache->get( $url );
-                        if ( $html !== false ) {
-                            $path = $this->url_to_path( $url );
-                            $file_path = $this->temp_dir . '/' . $path;
-                            $dir = dirname( $file_path );
-                            if ( ! is_dir( $dir ) ) {
-                                mkdir( $dir, 0755, true );
-                            }
-                            file_put_contents( $file_path, $html );
-
-                            $generated_files[ $path ] = $html;
-
-                            $parsed_url = wp_parse_url( $url );
-                            $url_path = $parsed_url['path'] ?? '/';
-                            $this->generated_html_pages[] = array(
-                                'url' => $url_path,
-                                'path' => $path,
-                            );
-                            $cache_used_count++;
-                            continue;
-                        }
-                    }
-
-                    $result = $this->generate_html( $url );
-                    if ( ! is_wp_error( $result ) ) {
-                        $generated_files[ $result['path'] ] = $result['content'];
-                        $generated_count++;
-
-                        if ( $cache_enabled ) {
-                            $this->cache->set( $url, $result['content'], $post_id ? $post_id : null );
-                        }
-                    }
-                }
+                $done = $cache_used_count + $generated_count + count( $failed_urls );
+                $this->logger->update_progress( (int) ( $done * $page_step_ratio ), $total_steps, 'ページを生成中: ' . $done . ' / ' . $total_urls );
             }
 
-            $this->logger->add_log( 'ページ生成完了: ' . $total_urls . '件（キャッシュ: ' . $cache_used_count . '件、新規: ' . $generated_count . '件）' );
+            $this->logger->add_log( 'ページ生成完了: ' . $total_urls . '件（キャッシュ: ' . $cache_used_count . '件、新規: ' . $generated_count . '件' . ( $failed_urls ? '、取得できなかったページ: ' . count( $failed_urls ) . '件' : '' ) . '）' );
+
+            if ( ! empty( $failed_urls ) ) {
+                throw new Exception( '取得できなかったページが' . count( $failed_urls ) . '件あるため、出力を中止しました' );
+            }
 
             // Assets, additional files, exclusions, sitemap (80-90%)
             $this->logger->add_log( 'アセットファイルをコピー中...' );
@@ -416,7 +336,7 @@ class CP_Generator {
 
         } catch ( Exception $e ) {
             $this->logger->add_log( 'エラーが発生しました: ' . $e->getMessage(), true );
-            $this->logger->update_progress( 0, 0, 'エラーが発生しました' );
+            $this->logger->fail_progress();
         } finally {
             if ( is_dir( $this->temp_dir ) ) {
                 $this->remove_directory( $this->temp_dir );
@@ -502,7 +422,7 @@ class CP_Generator {
 
         $message = is_wp_error( $proceed ) ? $proceed->get_error_message() : '静的化の前処理により中止されました';
         $this->logger->add_log( $message, true );
-        $this->logger->update_progress( 0, 0, 'エラーが発生しました' );
+        $this->logger->fail_progress();
 
         return false;
     }
@@ -885,33 +805,61 @@ class CP_Generator {
         return $results ? $results : array();
     }
 
-    private function generate_html( string $url ): array|\WP_Error {
+    /**
+     * Fetch one page sequentially, in the same shape CP_Parallel_Crawler::crawl_urls() returns
+     */
+    private function fetch_page( string $url ): array {
         // Disable SSL verification only for localhost (for dev environments)
         $parsed_url = parse_url( $url );
-        $is_localhost = in_array( $parsed_url['host'], array( 'localhost', '127.0.0.1', '::1' ) );
+        $is_localhost = in_array( $parsed_url['host'] ?? '', array( 'localhost', '127.0.0.1', '::1' ), true );
 
-        $response = wp_remote_get( $url, array(
+        $args = array(
             'timeout' => $this->settings['timeout'] ?? 300,
             'sslverify' => ! $is_localhost,
             'headers' => array(
                 'User-Agent' => 'Carry Pod/1.0',
             ),
-        ) );
+        );
 
-        if ( is_wp_error( $response ) ) {
-            $this->logger->add_log( "ページの生成に失敗しました: {$url} - " . $response->get_error_message(), true );
-            return $response;
+        $basic_auth = CP_Settings::get_instance()->get_basic_auth_credentials();
+        if ( $basic_auth ) {
+            $args['headers']['Authorization'] = 'Basic ' . base64_encode( $basic_auth[0] . ':' . $basic_auth[1] );
         }
 
-        $status_code = wp_remote_retrieve_response_code( $response );
+        $response = wp_remote_get( $url, $args );
+
+        if ( is_wp_error( $response ) ) {
+            return array( 'content' => '', 'status_code' => 0, 'error' => $response->get_error_message() );
+        }
+
+        return array(
+            'content' => wp_remote_retrieve_body( $response ),
+            'status_code' => (int) wp_remote_retrieve_response_code( $response ),
+            'error' => '',
+        );
+    }
+
+    /**
+     * Check a fetched page, convert it and write it to temp_dir
+     *
+     * @param array $response content / status_code / error from fetch_page() or the parallel crawler
+     * @return string|\WP_Error Converted HTML
+     */
+    private function save_page( string $url, array $response ): string|\WP_Error {
+        if ( $response['error'] !== '' ) {
+            $this->logger->add_log( "ページの生成に失敗しました: {$url} - " . $response['error'], true );
+            return new WP_Error( 'request_failed', $response['error'] );
+        }
+
+        $status_code = (int) $response['status_code'];
         if ( $status_code !== 200 ) {
             $this->logger->add_log( "HTTPエラー {$status_code}: {$url}", true );
             return new WP_Error( 'http_error', "HTTP {$status_code}" );
         }
 
-        $html = wp_remote_retrieve_body( $response );
+        $html = (string) $response['content'];
 
-        if ( empty( $html ) ) {
+        if ( $html === '' ) {
             $this->logger->add_log( "空のレスポンス: {$url}", true );
             return new WP_Error( 'empty_response', '空のレスポンス' );
         }
@@ -939,6 +887,12 @@ class CP_Generator {
             );
         }
 
+        $this->write_page( $url, $html );
+
+        return $html;
+    }
+
+    private function write_page( string $url, string $html ): void {
         $path = $this->url_to_path( $url );
         $file_path = $this->temp_dir . '/' . $path;
         $dir = dirname( $file_path );
@@ -947,14 +901,34 @@ class CP_Generator {
         }
         file_put_contents( $file_path, $html );
 
-        $parsed_url = wp_parse_url( $url );
-        $url_path = $parsed_url['path'] ?? '/';
         $this->generated_html_pages[] = array(
-            'url' => $url_path,
+            'url' => wp_parse_url( $url )['path'] ?? '/',
             'path' => $path,
         );
+    }
 
-        return array( 'path' => $path, 'content' => $html );
+    /**
+     * Cache the converted HTML together with the posts it depends on
+     */
+    private function cache_page( string $url, string $html ): void {
+        // Reset per URL so dependent posts from the previous URL don't leak in
+        $this->cache->clear_dependent_posts();
+        foreach ( $this->url_to_dependent_posts_map[ $url ] ?? array() as $dependent_id ) {
+            $this->cache->add_dependent_post( $dependent_id );
+        }
+
+        $post_id = $this->resolve_post_id( $url );
+        $this->cache->set( $url, $html, $post_id > 0 ? $post_id : null );
+    }
+
+    /**
+     * Resolve a post ID from a URL
+     *
+     * Prefer the permalink map built while collecting URLs: url_to_postid() returns 0
+     * for the front page and some static pages
+     */
+    private function resolve_post_id( string $url ): int {
+        return $this->url_to_post_id_map[ $url ] ?? url_to_postid( $url );
     }
 
     private function is_xml_page( string $url, string $content ): bool {
@@ -2008,26 +1982,8 @@ class CP_Generator {
      * Delete excluded files
      */
     private function remove_excluded_files(): void {
-        $force_patterns = $this->get_force_exclude_patterns();
-
-        $user_patterns = array();
-        if ( ! empty( $this->settings['exclude_patterns'] ) ) {
-            $user_patterns = explode( "\n", $this->settings['exclude_patterns'] );
-        }
-
-        $all_patterns = array_merge( $force_patterns, $user_patterns );
-
-        if ( empty( $all_patterns ) ) {
-            return;
-        }
-
         $removed_count = 0;
-        foreach ( $all_patterns as $pattern ) {
-            $pattern = trim( $pattern );
-            if ( empty( $pattern ) ) {
-                continue;
-            }
-
+        foreach ( $this->get_exclude_patterns() as $pattern ) {
             if ( str_contains( $pattern, '/' ) ) {
                 $files = glob( $this->temp_dir . '/' . $pattern );
                 foreach ( $files as $file ) {
@@ -2061,6 +2017,45 @@ class CP_Generator {
         if ( $removed_count > 0 ) {
             $this->logger->add_log( '除外ファイル削除: ' . $removed_count . '件' );
         }
+    }
+
+    /**
+     * Forced and user exclusion patterns, trimmed and without blank lines
+     */
+    private function get_exclude_patterns(): array {
+        $user_patterns = explode( "\n", $this->settings['exclude_patterns'] ?? '' );
+        $patterns = array_map( 'trim', array_merge( $this->get_force_exclude_patterns(), $user_patterns ) );
+
+        return array_filter( $patterns, fn( string $pattern ): bool => $pattern !== '' );
+    }
+
+    /**
+     * Whether remove_excluded_files() would delete this temp_dir-relative path
+     *
+     * Mirrors its matching: a pattern with "/" is globbed from temp_dir and a matched directory
+     * goes with everything inside, a pattern without "/" is matched against every path segment.
+     */
+    private function is_excluded_path( string $path ): bool {
+        $segments = explode( '/', $path );
+
+        foreach ( $this->get_exclude_patterns() as $pattern ) {
+            if ( str_contains( $pattern, '/' ) ) {
+                $pattern = trim( $pattern, '/' );
+                for ( $i = 1; $i <= count( $segments ); $i++ ) {
+                    if ( fnmatch( $pattern, implode( '/', array_slice( $segments, 0, $i ) ), FNM_PATHNAME ) ) {
+                        return true;
+                    }
+                }
+            } else {
+                foreach ( $segments as $segment ) {
+                    if ( fnmatch( $pattern, $segment ) ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3116,9 +3111,10 @@ class CP_Generator {
 
         $message = implode( "\n", $output );
 
+        // Credentials first: the path pattern would otherwise split the URL before it is recognized
+        $message = preg_replace( '#https?://[^@\s]+@[^\s]+#', '[remote]', $message );
         $message = preg_replace( '#/[^\s:]+#', '[path]', $message );
         $message = preg_replace( '#[A-Z]:\\\\[^\s:]+#i', '[path]', $message );
-        $message = preg_replace( '#https?://[^@\s]+@[^\s]+#', 'https://[credentials]@[remote]', $message );
         $message = preg_replace( '#\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}#', '[ip]', $message );
 
         return $message;

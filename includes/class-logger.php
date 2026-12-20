@@ -240,6 +240,16 @@ class CP_Logger {
         return $progress;
     }
 
+    /**
+     * Mark the run as failed, leaving the bar where it stopped
+     */
+    public function fail_progress(): void {
+        $progress = $this->get_progress();
+        $progress['status'] = 'エラーが発生しました';
+        $this->last_progress = $progress;
+        set_transient( 'cp_progress', $progress, 3600 );
+    }
+
     public function clear_progress(): void {
         $this->progress_range = array( 0, 100 );
         $this->step = null;

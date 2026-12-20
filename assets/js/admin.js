@@ -677,6 +677,14 @@ jQuery(document).ready(function($) {
                     $('#cp-progress-bar').css('width', progress.percentage + '%');
                     $('#cp-progress-percentage').text(progress.percentage + '%');
 
+                    // Stopped by an error before the end: the bar stays where it stopped and turns red
+                    const isFailed = progress.status === 'エラーが発生しました';
+                    $('#cp-progress-bar').css('background-color', isFailed ? '#d63638' : '');
+                    $('#cp-progress-status').css('color', isFailed ? '#d63638' : '');
+                    if (isFailed) {
+                        $('#cp-progress-status').text(progress.status);
+                    }
+
                     if (!isRunning) {
                         $('#cp-execute-button').prop('disabled', false).text('静的化を実行');
                         $('#cp-cancel-button').prop('disabled', true).text('実行中止');
@@ -710,10 +718,10 @@ jQuery(document).ready(function($) {
                                     }
                                 }
                             });
-                        } else {
+                        } else if (!isFailed) {
                             $('#cp-progress-status').text('待機中...');
                         }
-                    } else {
+                    } else if (!isFailed) {
                         $progressSection.addClass('active');
 
                         let statusMessage = progress.status || '処理中...';

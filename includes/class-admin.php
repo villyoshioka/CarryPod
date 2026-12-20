@@ -40,7 +40,7 @@ class CP_Admin {
         add_action( 'admin_menu', array( $this, 'add_admin_menu' ) );
         add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_scripts' ) );
         add_action( 'admin_notices', array( $this, 'show_notices' ) );
-        add_action( 'admin_init', array( $this, 'add_security_headers' ) );
+        add_action( 'current_screen', array( $this, 'add_security_headers' ) );
 
         add_action( 'wp_ajax_cp_execute_generation', array( $this, 'ajax_execute_generation' ) );
         add_action( 'wp_ajax_cp_get_logs', array( $this, 'ajax_get_logs' ) );
@@ -2074,10 +2074,9 @@ class CP_Admin {
         return true;
     }
 
-    public function add_security_headers(): void {
-        $screen = get_current_screen();
-        if ( $screen && str_contains( $screen->id, 'sge' ) ) {
-            header( "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" );
+    public function add_security_headers( WP_Screen $screen ): void {
+        if ( str_contains( $screen->id, 'carry-pod' ) ) {
+            header( "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.gravatar.com;" );
             header( 'X-Content-Type-Options: nosniff' );
             header( 'X-Frame-Options: SAMEORIGIN' );
             header( 'Referrer-Policy: strict-origin-when-cross-origin' );

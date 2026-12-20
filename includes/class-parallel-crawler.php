@@ -12,15 +12,6 @@ class CP_Parallel_Crawler {
     private int $concurrency = 5;
     private int $timeout = 30;
     private string $user_agent = 'Carry Pod/1.0';
-    private CP_Logger $logger;
-    private CP_Cache $cache;
-    private array $url_to_dependent_posts_map = array();
-    private array $url_to_post_id_map = array();
-
-    public function __construct() {
-        $this->logger = CP_Logger::get_instance();
-        $this->cache = CP_Cache::get_instance();
-    }
 
     public function crawl_urls( array $urls ): array {
         $results = array();
@@ -96,92 +87,11 @@ class CP_Parallel_Crawler {
         return $results;
     }
 
-    public function crawl_with_cache( array $urls ): array {
-        $results = array();
-        $urls_to_crawl = array();
-
-        foreach ( $urls as $url ) {
-            $post_id = $this->resolve_post_id( $url );
-
-            if ( $this->cache->is_valid( $url, $post_id ) ) {
-                $cached_content = $this->cache->get( $url );
-                if ( $cached_content !== false ) {
-                    $results[ $url ] = array(
-                        'content' => $cached_content,
-                        'status_code' => 200,
-                        'effective_url' => $url,
-                        'error' => '',
-                        'cached' => true,
-                    );
-                    $this->logger->add_log( 'キャッシュから取得: ' . $url );
-                } else {
-                    $urls_to_crawl[] = $url;
-                }
-            } else {
-                $urls_to_crawl[] = $url;
-            }
-        }
-
-        if ( ! empty( $urls_to_crawl ) ) {
-            $crawl_results = $this->crawl_urls( $urls_to_crawl );
-
-            foreach ( $crawl_results as $url => $result ) {
-                if ( $result['status_code'] == 200 && ! empty( $result['content'] ) ) {
-                    // Reset per URL so the previous URL's dependent posts do not carry over
-                    $this->cache->clear_dependent_posts();
-
-                    $post_id = $this->resolve_post_id( $url );
-
-                    if ( $post_id > 0 ) {
-                        $this->cache->add_dependent_post( $post_id );
-                    }
-
-                    if ( isset( $this->url_to_dependent_posts_map[ $url ] ) ) {
-                        foreach ( $this->url_to_dependent_posts_map[ $url ] as $dependent_id ) {
-                            $this->cache->add_dependent_post( $dependent_id );
-                        }
-                    }
-
-                    $this->cache->set( $url, $result['content'], $post_id );
-                }
-
-                $results[ $url ] = $result;
-            }
-        }
-
-        return $results;
-    }
-
     public function set_concurrency( int $concurrency ): void {
         $this->concurrency = max( 1, min( 10, $concurrency ) );
     }
 
     public function set_timeout( int $timeout ): void {
         $this->timeout = max( 10, $timeout );
-    }
-
-    public function set_url_to_dependent_posts_map( array $map ): void {
-        $this->url_to_dependent_posts_map = $map;
-    }
-
-    public function set_url_to_post_id_map( array $map ): void {
-        $this->url_to_post_id_map = $map;
-    }
-
-    /**
-     * Resolve a post ID from a URL
-     *
-     * Prefer the permalink-based lookup map built by the generator,
-     * and fall back to url_to_postid() only for URLs not in the map
-     * (because url_to_postid() returns 0 for the front page and some static pages)
-     */
-    private function resolve_post_id( string $url ): int {
-        $post_id = $this->url_to_post_id_map[ $url ] ?? 0;
-
-        if ( $post_id > 0 ) {
-            return $post_id;
-        }
-
-        return url_to_postid( $url );
     }
 }
